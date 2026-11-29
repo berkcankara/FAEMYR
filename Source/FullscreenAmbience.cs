@@ -29,7 +29,7 @@ public sealed class FullscreenAmbience
 public partial class MainWindow
 {
  readonly FullscreenAmbience fullscreenAmbience=new();
- readonly VisualizerFramePacer fullscreenAmbiencePacer=new(){TargetFps=30};
+ readonly VisualizerFramePacer fullscreenAmbiencePacer=new(){TargetFps=60};
  bool fullscreenAmbienceSubscribed;
  TimeSpan fullscreenAmbienceFrame=TimeSpan.MinValue;
  ScopeCapture? fullscreenAmbienceCapture;
@@ -39,7 +39,7 @@ public partial class MainWindow
  {
   if(!CanAnimateFullscreen){StopFullscreenAmbience();return;}
   bool playing=audio.IsPlaying&&audio.Scope!=null;
-  if(!playing&&fullscreenAmbience.Opacity==0){StopFullscreenAmbience();return;}
+  if(!playing&&fullscreenAmbience.Opacity==0&&fullscreenAura.Settled){StopFullscreenAmbience();return;}
   if(fullscreenAmbienceSubscribed)return;
   fullscreenAmbienceSubscribed=true;fullscreenAmbienceFrame=TimeSpan.MinValue;fullscreenAmbiencePacer.Reset();CompositionTarget.Rendering+=FullscreenAmbienceFrame;
  }
@@ -48,7 +48,7 @@ public partial class MainWindow
   if(!CanAnimateFullscreen){StopFullscreenAmbience();return;}
   if(args is not RenderingEventArgs frame||!fullscreenAmbiencePacer.Accept(frame.RenderingTime))return;
   double seconds=fullscreenAmbienceFrame==TimeSpan.MinValue?1d/30:(frame.RenderingTime-fullscreenAmbienceFrame).TotalSeconds;fullscreenAmbienceFrame=frame.RenderingTime;
-  var capture=audio.Scope;bool playing=audio.IsPlaying&&capture!=null;double energy=0;
+  var capture=audio.Scope;bool playing=audio.IsPlaying&&capture!=null;double energy=0;AuraBands bands=default;
   if(playing&&!audio.Buffering)
   {
    if(!ReferenceEquals(capture,fullscreenAmbienceCapture))
@@ -58,14 +58,19 @@ public partial class MainWindow
    }
    int count=audio.CopyScope(capture!,fullscreenAmbienceLeft,fullscreenAmbienceRight,fullscreenAmbienceLeft.Length);
    energy=FullscreenAmbience.Energy(fullscreenAmbienceLeft.AsSpan(0,count),fullscreenAmbienceRight.AsSpan(0,count),capture!.Channels);
+   bands=FullscreenAura.Bands(fullscreenAmbienceLeft.AsSpan(0,count),fullscreenAmbienceRight.AsSpan(0,count),capture!.Channels,capture.SampleRate);
   }
-  double opacity=fullscreenAmbience.Step(energy,playing,Themes.Current=="light",seconds);
+  bool light=Themes.Current=="light";
+  double opacity=fullscreenAmbience.Step(energy,playing,light,seconds);
   if(Math.Abs(FullscreenAmbientShade.Opacity-opacity)>.0001)FullscreenAmbientShade.Opacity=opacity;
-  if(!playing&&opacity==0)StopFullscreenAmbience();
+  ApplyFullscreenAura(fullscreenAura.Step(bands,playing,light,seconds));
+  if(!playing&&opacity==0&&fullscreenAura.Settled)StopFullscreenAmbience();
  }
  void StopFullscreenAmbience()
  {
   if(fullscreenAmbienceSubscribed)CompositionTarget.Rendering-=FullscreenAmbienceFrame;
   fullscreenAmbienceSubscribed=false;fullscreenAmbience.Reset();FullscreenAmbientShade.Opacity=0;fullscreenAmbienceCapture=null;
+  // The aura rests as a still glow when playback pauses or motion is off.
+  fullscreenAura.Reset();if(fullscreenAuraLayer!=null)ApplyFullscreenAura(fullscreenAura.Frame);
  }
 }

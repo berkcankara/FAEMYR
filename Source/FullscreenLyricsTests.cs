@@ -78,6 +78,18 @@ public static class FullscreenLyricsTests
    Check(Field<List<TextBlock>>(window,"lyricBlocks").First().Text=="Second track cached lyrics"&&!fetch.IsVisible,"A canceled request from the previous track cannot replace or hide the new lyrics");
    await Select(missing);L.Apply("en");Call(window,"ApplyLyricsPresentation");Check(Equals(fetch.Content,"Find lyrics"),"Fullscreen search button follows the application language");L.Apply("tr");
    Call(window,"ExitFullscreenPlayer");window.UpdateLayout();Check(!card.PlainPresentation&&Field<StackPanel>(window,"LyricsHeader").IsVisible&&Equals(fetch.Content,"İnternette bul"),"Leaving fullscreen restores the regular lyrics panel and search label");
+   // Untimed lyrics from the file keep an online search for timed lyrics.
+   await Select(tracks[3]);
+   Check(plain.IsVisible&&plain.Text.StartsWith("Long plain lyrics 0")&&fetch.IsVisible&&fetch.IsEnabled&&Equals(fetch.Content,"Zamanlı sözleri ara"),"Plain file lyrics still offer a search for timed lyrics");
+   string Record(long id,string? synced)=>JsonSerializer.Serialize(new LyricsRecord{Id=id,TrackName=tracks[3].Title,ArtistName=tracks[3].Artist,AlbumName=tracks[3].Album,Duration=180,PlainLyrics="Online lyrics "+id,SyncedLyrics=synced});
+   handler.Pending=null;handler.Response=Record(100,null);int before=handler.Requests;
+   fetch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Wait(()=>fetch.IsEnabled&&handler.Requests>before);window.UpdateLayout();
+   Check(Field<LyricsDocument>(window,"lyricsDocument")?.Source=="Dosyadan"&&plain.Text.StartsWith("Long plain lyrics 0")&&Field<TextBlock>(window,"LyricsStatus").Text=="İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor."&&fetch.IsVisible,"An untimed online result never replaces the file's own lyrics");
+   handler.Response=Record(101,"[00:01] Online timed line\n[00:02] Second timed line");
+   fetch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Wait(()=>fetch.IsEnabled&&Field<LyricsDocument>(window,"lyricsDocument")?.RemoteId==101);window.UpdateLayout();
+   Check(Field<List<TextBlock>>(window,"lyricBlocks").First().Text=="Online timed line"&&!plain.IsVisible&&Equals(fetch.Content,"Yeniden ara"),"Timed online lyrics replace untimed file lyrics immediately");
+   await Select(tracks[1]);await Select(tracks[3]);
+   Check(Field<LyricsDocument>(window,"lyricsDocument")?.RemoteId==101&&Field<List<TextBlock>>(window,"lyricBlocks").Count==2,"Timed lyrics found online are reused over the file's untimed lyrics on the next visit");
    var audio=Field<AudioEngine>(window,"audio");Check(!audio.DeviceStarted&&audio.OutputStartCount==0,"All lyric transitions and searches are verified without opening any audio output");
   }
   finally{window?.Close();File.WriteAllText(Path.Combine(directory,"fullscreen-lyrics-results.json"),JsonSerializer.Serialize(checks,new JsonSerializerOptions{WriteIndented=true}));}

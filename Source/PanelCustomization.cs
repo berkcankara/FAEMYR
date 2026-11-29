@@ -83,7 +83,7 @@ public partial class MainWindow
  }
  static List<MetadataField> DetailsFor(Track t)
  {
-  var fields=new List<MetadataField>{new("Dosya",t.AudioPath),new("Sanatçı",t.Artist),new("Albüm",t.Album),new("Biçim",t.Quality),new("Ortalama bitrate",t.BitRateLabel+" · "+t.BitRateSource),new("Süre",t.Duration)};
+  var fields=new List<MetadataField>{new("Dosya",t.AudioPath),new("Sanatçı",t.Artist),new("Albüm",t.Album),new("Biçim",t.Quality),new("Ortalama bitrate",t.BitRateSource.Length>0?t.BitRateLabel+" · "+L.T(t.BitRateSource):t.BitRateLabel),new("Süre",t.Duration)};
   if(t.WavPackInfo.Length>0)fields.Add(new(L.T("WavPack — decoder raporu"),t.WavPackInfo));fields.AddRange(t.Fields);return fields;
  }
  void ShowTrackDetails(Track t)
@@ -118,7 +118,7 @@ public partial class MainWindow
   var fields=new ListBox{ItemsSource=choices,Background=Brushes.Transparent,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Stretch};Grid.SetRow(fields,3);ScrollViewer.SetHorizontalScrollBarVisibility(fields,ScrollBarVisibility.Disabled);VirtualizingPanel.SetScrollUnit(fields,ScrollUnit.Pixel);layout.Children.Add(fields);
   fields.ItemTemplate=(DataTemplate)XamlReader.Parse("<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><CheckBox Content='{Binding Label}' IsChecked='{Binding Visible,Mode=TwoWay}' Foreground='{DynamicResource Ink}' Margin='8,7' FontSize='13'/></DataTemplate>");
   var rowStyle=new Style(typeof(ListBoxItem));rowStyle.Setters.Add(new Setter(Control.BackgroundProperty,Brushes.Transparent));rowStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty,HorizontalAlignment.Stretch));var template=new ControlTemplate(typeof(ListBoxItem));template.VisualTree=new FrameworkElementFactory(typeof(ContentPresenter));rowStyle.Setters.Add(new Setter(Control.TemplateProperty,template));fields.ItemContainerStyle=rowStyle;
-  var fieldView=CollectionViewSource.GetDefaultView(choices);search.TextChanged+=(_,_)=>{string query=search.Text.Trim();fieldView.Filter=item=>item is PanelFieldChoice c&&c.Label.Contains(query,StringComparison.CurrentCultureIgnoreCase);};
+  var fieldView=CollectionViewSource.GetDefaultView(choices);search.TextChanged+=(_,_)=>{string query=search.Text.Trim();fieldView.Filter=item=>item is PanelFieldChoice c&&SearchText.Contains(c.Label,query);};
   var footer=new DockPanel{Margin=new Thickness(0,20,0,0)};Grid.SetRow(footer,4);layout.Children.Add(footer);var reset=new Button{Content=L.T("Varsayılanlar"),Padding=new Thickness(12,9,12,9)};DockPanel.SetDock(reset,Dock.Left);footer.Children.Add(reset);bool resetWidth=false;
   reset.Click+=(_,_)=>{cover.IsChecked=title.IsChecked=artist.IsChecked=lyricOption.IsChecked=technical.IsChecked=output.IsChecked=true;choices.ForEach(c=>c.Visible=true);resetWidth=true;};
   void Commit()

@@ -38,7 +38,7 @@ public sealed class AudioEngine : IDisposable
  public string Signal{get
  {
   string text=signal;if(sequence!=null&&CurrentEntry is {} entry){var f=DecoderWaveStream.Format(entry.Track);text=$"Kaynak: {f.BitsPerSample} bit / {f.SampleRate/1000d:0.###} kHz / {f.Channels} kanal → {activeDeviceName}\n{streamingTransport}\n{entry.Gain.Description}\nAkış decoder · uyumlu parçalarda kesintisiz";}
-  return text+(Buffering?"\nSes tamponu hazırlanıyor…":"")+(output==null&&!releasedPause||IsDop?"":muted?"\nSessiz · dijital ses seviyesi işleniyor":volume<1?$"\nSes %{volume*100:0} · dijital zayıflatma · özgün örnek değerleri değişir":"\nSes %100 · ses seviyesi işlemi atlanıyor");
+  return text+EqualizerSignal+(Buffering?"\nSes tamponu hazırlanıyor…":"")+(output==null&&!releasedPause||IsDop?"":muted?"\nSessiz · dijital ses seviyesi işleniyor":volume<1?$"\nSes %{volume*100:0} · dijital zayıflatma · özgün örnek değerleri değişir":"\nSes %100 · ses seviyesi işlemi atlanıyor");
  }private set=>signal=value;}
  public static IWaveProvider OriginalSource(IWaveProvider source)
  {
@@ -127,7 +127,23 @@ public sealed class AudioEngine : IDisposable
     }
     payload=new GainSource(original,gain.Multiplier,bits);if(!exclusive)selected=payload.WaveFormat;
    }
-   else if(exclusive&&!resampled&&!automatic)selected=AudioFormats.SelectExact(original.WaveFormat,Supported);
+   // The equalizer runs last, right before the device and after read-ahead,
+   // so live edits are heard within the device buffer. Here the stream is
+   // only widened, exactly, to the 24/32-bit PCM it needs. When it is off or
+   // flat nothing is inserted, so the original samples stay untouched.
+   bool equalize=!dop&&Equalizer.Profile.ChangesSamples;
+   if(equalize&&(exclusive||automatic))
+   {
+    int bits=32;
+    if(exclusive&&!resampled&&!automatic)
+    {
+     WaveFormat? matched=null;foreach(int candidateBits in new[]{32,24})try{matched=AudioFormats.SelectExact(new WaveFormat(payload.WaveFormat.SampleRate,candidateBits,payload.WaveFormat.Channels),Supported);bits=candidateBits;break;}catch(InvalidOperationException){}
+     selected=matched??throw new InvalidOperationException("Ekolayzır için aygıt özgün örnekleme oranında 24/32 bit PCM kabul etmiyor. Ekolayzırı kapatabilir veya paylaşımlı modu seçebilirsin.");
+    }
+    var current=payload.WaveFormat.AsStandardWaveFormat();
+    if(!(current.Encoding==WaveFormatEncoding.Pcm&&current.BitsPerSample==bits))payload=new GainSource(payload,1,bits);
+   }
+   if(!(gain.ChangesSamples&&!dop)&&!equalize&&exclusive&&!resampled&&!automatic)selected=AudioFormats.SelectExact(original.WaveFormat,Supported);
    if(automatic)
    {
     var choice=forceShared?AutomaticAudioOutput.Shared(mix,"Exclusive açılamadı; Windows uyumlu çıkışı"):AutomaticAudioOutput.Select(payload.WaveFormat,mix,AutomaticAudioOutput.FormFactor(device),Supported,AutomaticAudioOutput.HardwareVolume(device));
@@ -159,12 +175,18 @@ public sealed class AudioEngine : IDisposable
    }
    // Observe frames when consumed for output, after read-ahead and resampling.
    // A producer-side capture can overwrite audible samples before they play.
-   if(sequence!=null){scopeSource=BufferAndObserve(source,sequence.Abort,out var buffer);buffered=buffer;source=scopeSource;}
+   if(sequence!=null)
+   {
+    var buffer=new BufferedAudioSource(source,sequence.Abort);buffered=buffer;IWaveProvider tail=buffer;
+    if(equalize)tail=equalizerSource=EqualizerSource.Preserving(buffer,Equalizer);
+    source=scopeSource=new ScopeSource(tail);
+   }
+   else if(equalize)source=equalizerSource=EqualizerSource.Preserving(source,Equalizer);
    streamingTransport=exclusive?$"WASAPI Exclusive · {selected.SampleRate/1000d:0.###} kHz / {selected.BitsPerSample} bit · "+(resampled?"PCM uyumluluğu · yeniden örnekleme açık · bit-perfect değil":converted?"PCM çözünürlüğü dönüştürüldü · bit-perfect değil":"yeniden örnekleme yok"):$"WASAPI Paylaşımlı · {mix.BitsPerSample} bit / Windows: {mix.SampleRate/1000d:0.###} kHz · "+(AudioFormats.SameSignalFormat(original.WaveFormat,mix)?"Windows ses yolu":"Windows biçimine dönüşüm · bit-perfect değil");
    if(automatic)streamingTransport+="\nOtomatik çıkış · "+automaticReason;
    if(opticalPcmGuard)streamingTransport+=" · optik PCM koruması";
    var f=reader.WaveFormat;
-   Signal=dop&&reader is DopWaveStream dsd?$"DSD: {dsd.Info.Rate/1000000.0:0.####} MHz / {dsd.Info.Channels} kanal → {device.FriendlyName}\nDoP 1.1 · {f.SampleRate/1000.0:0.###} kHz / 24 bit taşıyıcı · WASAPI Exclusive\nDSD bitleri korunur · PCM dönüşümü / ReplayGain yok · görselleştirme kapalı\nDAC üzerindeki DoP çözümü ayrıca doğrulanmalıdır.":$"Kaynak: {f.BitsPerSample} bit / {f.SampleRate/1000.0:0.###} kHz / {f.Channels} kanal → {device.FriendlyName}\n"+streamingTransport+"\n"+gain.Description+(exclusive&&!resampled&&!gain.ChangesSamples?"\nDAC çıkışında bit-perfect ölçümü yapılmadı.":"");
+   Signal=dop&&reader is DopWaveStream dsd?$"DSD: {dsd.Info.Rate/1000000.0:0.####} MHz / {dsd.Info.Channels} kanal → {device.FriendlyName}\nDoP 1.1 · {f.SampleRate/1000.0:0.###} kHz / 24 bit taşıyıcı · WASAPI Exclusive\nDSD bitleri korunur · PCM dönüşümü / ReplayGain yok · görselleştirme kapalı\nDAC üzerindeki DoP çözümü ayrıca doğrulanmalıdır.":$"Kaynak: {f.BitsPerSample} bit / {f.SampleRate/1000.0:0.###} kHz / {f.Channels} kanal → {device.FriendlyName}\n"+streamingTransport+"\n"+gain.Description+(exclusive&&!resampled&&!gain.ChangesSamples&&!equalize?"\nDAC çıkışında bit-perfect ölçümü yapılmadı.":"");
    if(startPaused&&exclusive){ReleasePausedOutput();return;}
    output=new ExactWasapiOut(device,exclusive?AudioClientShareMode.Exclusive:AudioClientShareMode.Shared);
    try{output.Init(source);}catch(Exception ex)when(automatic&&exclusive&&!forceShared&&AutomaticAudioOutput.CanRetryShared(ex)){throw new AutomaticOutputRetryException(ex);}
@@ -216,12 +238,51 @@ public sealed class AudioEngine : IDisposable
  {
   releasedPause=false;ownsExclusive=false;pausedPosition=pausedDuration=TimeSpan.Zero;
   Exception? error=null;void Release(Action action){try{action();}catch(Exception ex){error??=ex;}}
-  if(output is {} old){output=null;old.PlaybackStopped-=OnStopped;Release(old.Dispose);}if(buffered!=null)Release(buffered.Dispose);buffered=null;
-  if(sharedResampler!=null)Release(sharedResampler.Dispose);sharedResampler=null;scopeSource=null;volumeSource=null;dopActive=false;
+  // The endpoint is released synchronously so the next stream, including an
+  // Exclusive one, can open the same device immediately.
+  if(output is {} old){output=null;old.PlaybackStopped-=OnStopped;Release(old.Dispose);}
+  if(buffered is {} pipeline)
+  {
+   // The decoder is aborted now; waiting for its producer and disposing the
+   // chain behind it happens off the caller's thread, in order.
+   IDisposable? resampler=sharedResampler,stream=reader;buffered=null;sharedResampler=null;reader=null;
+   PendingDecoderRelease=ReleaseDecoder(pipeline,resampler,stream);
+  }
+  if(sharedResampler!=null)Release(sharedResampler.Dispose);sharedResampler=null;scopeSource=null;volumeSource=null;equalizerSource=null;dopActive=false;
   if(reader!=null)Release(reader.Dispose);reader=null;sequence=null;currentEntry=null;if(device!=null)Release(device.Dispose);device=null;activeDeviceName="";ActiveDeviceId=null;failed=false;request=null;
   if(error!=null)LogFailure("Ses çıkışını kapatma",error,"","");
  }
  public void Dispose()=>Stop();
+ public EqualizerControl Equalizer{get;}=new();
+ EqualizerSource? equalizerSource;
+ public bool EqualizerInPath=>equalizerSource!=null;
+ // Decoded audio waiting ahead of the device in the streaming path.
+ internal double BufferedSeconds=>buffered is {} b?b.BufferedBytes/(double)b.WaveFormat.AverageBytesPerSecond:0;
+ public EqualizerDesign? EqualizerDesign=>equalizerSource?.Design;
+ string EqualizerSignal=>equalizerSource?.Design is {} d
+  ?$"\nEkolayzır açık · {d.Filters.Length} bant · ön kazanç {d.EffectivePreampDb.ToString("+0.0;-0.0;0.0",System.Globalization.CultureInfo.InvariantCulture)} dB · bit-perfect değil"
+  :IsDop&&Equalizer.Profile.ChangesSamples?"\nEkolayzır DSD/DoP yolunda uygulanmaz":"";
+ // Band edits reach the running stream live. Turning the equalizer on, or
+ // off, changes the output path, so the stream restarts where it was.
+ public bool ApplyEqualizer(EqualizerProfile profile)
+ {
+  Equalizer.Profile=profile;if(output==null||IsDop)return false;
+  bool restart=profile.ChangesSamples&&!EqualizerInPath||!profile.Enabled&&EqualizerInPath;
+  if(restart)Position=Position;return restart;
+ }
+ internal Task PendingDecoderRelease{get;private set;}=Task.CompletedTask;
+ // A stalled read (an unresponsive network share, for example) can hold the
+ // producer inside the decoder for seconds. Never make the UI wait for it:
+ // dispose the resampler and decoder only after the producer has left them.
+ internal static Task ReleaseDecoder(BufferedAudioSource pipeline,IDisposable? resampler,IDisposable? stream,int warnAfterMilliseconds=5000)
+ {
+  var exited=pipeline.Release();
+  return Task.Run(async()=>
+  {
+   if(await Task.WhenAny(exited,Task.Delay(warnAfterMilliseconds))!=exited){LogFailure("Decoder kapanışı",new TimeoutException("Decoder zamanında kapanmadı; arka planda bekleniyor."),"","");await exited;}
+   foreach(var part in new[]{resampler,stream})try{part?.Dispose();}catch(Exception ex){LogFailure("Decoder kapanışı",ex,"","");}
+  });
+ }
  public static void TrimCache(string cache,string? keep=null,long maximumBytes=2L*1024*1024*1024)
  {
   try

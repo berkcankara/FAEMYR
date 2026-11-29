@@ -21,17 +21,17 @@ public partial class MainWindow
  void InitializeFullscreenPlayer()
  {
   PreviewKeyDown+=FullscreenPlayerKey;FullscreenRoot.SizeChanged+=(_,_)=>UpdateFullscreenLayout();FullscreenTrack.SizeChanged+=(_,_)=>UpdateFullscreenLayout();FullscreenControls.SizeChanged+=(_,_)=>UpdateFullscreenLayout();
-  InitializeFullscreenControlsAutoHide();InitializeFullscreenCentering();Closing+=(_,_)=>{if(fullscreenPlayer)ExitFullscreenPlayer();};
+  InitializeFullscreenControlsAutoHide();InitializeFullscreenCentering();InitializeFullscreenAura();InitializeFullscreenTransitions();Closing+=(_,_)=>{if(fullscreenPlayer)ExitFullscreenPlayer();};
  }
  void Fullscreen_Click(object sender,RoutedEventArgs e){if(fullscreenPlayer)ExitFullscreenPlayer();else EnterFullscreenPlayer();}
  void EnterFullscreenPlayer()
  {
-  if(fullscreenPlayer||!libraryReady||settingsWindow!=null)return;
+  if(fullscreenPlayer||!libraryReady)return;
   playerRestoreState=WindowState;playerRestoreBounds=WindowState==WindowState.Normal?new Rect(Left,Top,Width,Height):RestoreBounds;
   playerRestoreResize=ResizeMode;playerRestoreMinWidth=MinWidth;playerRestoreMinHeight=MinHeight;playerRestoreChrome=WindowChrome.GetWindowChrome(this);playerRestoreFocus=Keyboard.FocusedElement;
   // Keep the native caption/minimize/maximize styles. WindowChrome hides the
   // frame visually while Windows remains responsible for state transitions.
-  fullscreenPlayer=true;MinWidth=640;MinHeight=480;
+  fullscreenPlayer=true;fullscreenPaletteShown=false;MinWidth=640;MinHeight=480;
   WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=0,ResizeBorderThickness=new Thickness(0),GlassFrameThickness=new Thickness(0),UseAeroCaptionButtons=false});
   WindowFrame.BorderThickness=new Thickness(0);
   WindowRoot.Children.Remove(PlayerPanel);FullscreenControls.Content=PlayerPanel;UpdatePlayerBoxAlignment();
@@ -69,12 +69,16 @@ public partial class MainWindow
   double size=Math.Clamp(Math.Min(bodyHeight-informationHeight,(showLyrics?width*.39:width*.60)-80),140,580);FullscreenCover.Width=FullscreenCover.Height=size;
   double lyricScale=Math.Clamp(width/1500,1.1,1.45)*1.35;LyricsCard.LayoutTransform=new ScaleTransform(lyricScale,lyricScale);LyricsCard.MaxHeight=Math.Max(100,bodyHeight/lyricScale);LyricsScroll.MaxHeight=LyricsPlain.MaxHeight=Math.Max(80,bodyHeight/lyricScale-24);
   FullscreenLyricsToggle.SetResourceReference(Control.ForegroundProperty,showLyrics?"Accent":"Muted");
-  UpdateFullscreenPalette();
+  UpdateFullscreenPalette();ApplyFullscreenAura(fullscreenAura.Frame);
  }
+ bool fullscreenPaletteShown;
  void UpdateFullscreenPalette()
  {
   var image=(PanelCover.Background as ImageBrush)?.ImageSource as BitmapSource;var fallback=((SolidColorBrush)FindResource("Canvas")).Color;if(ReferenceEquals(image,fullscreenPaletteSource)&&fullscreenPaletteTheme==Themes.Current&&fullscreenPaletteFallback==fallback)return;fullscreenPaletteSource=image;fullscreenPaletteTheme=Themes.Current;fullscreenPaletteFallback=fallback;
-  FullscreenColorBackdrop.Background=FullscreenPalette.Create(image,Themes.Current=="light",fallback);
+  // Track changes crossfade the colors; entering fullscreen shows them at once.
+  var dominant=FullscreenPalette.Dominant(image);bool light=Themes.Current=="light";
+  bool animate=fullscreenPaletteShown&&fullscreenPlayer&&SystemParameters.ClientAreaAnimation&&FullscreenRoot.IsVisible;
+  SetFullscreenBackdrop(FullscreenPalette.Create(dominant,light,fallback),animate);SetFullscreenAuraColors(dominant,light,animate);fullscreenPaletteShown=true;
  }
  void FullscreenPlayerKey(object sender,KeyEventArgs e)
  {

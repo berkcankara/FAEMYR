@@ -13,7 +13,7 @@ public static class TrackQuery
   var range=value.Split("..",StringSplitOptions.None);if(range.Length==2&&double.TryParse(range[0],NumberStyles.Float,CultureInfo.InvariantCulture,out double low)&&double.TryParse(range[1],NumberStyles.Float,CultureInfo.InvariantCulture,out double high))return actual=>actual>=low&&actual<=high;
   var match=Regex.Match(value,@"^(>=|<=|>|<|=)?([0-9]+(?:\.[0-9]+)?)$");if(!match.Success)throw new FormatException(L.T("Sayısal filtre geçersiz: ")+value);double n=double.Parse(match.Groups[2].Value,CultureInfo.InvariantCulture);return match.Groups[1].Value switch{">="=>actual=>actual>=n,"<="=>actual=>actual<=n,">"=>actual=>actual>n,"<"=>actual=>actual<n,_=>actual=>actual==n};
  }
- static bool Contains(string text,string value)=>text.Contains(value,StringComparison.CurrentCultureIgnoreCase);
+ static bool Contains(string text,string foldedValue)=>SearchText.ContainsFolded(text,foldedValue);
  public static Func<Track,bool> Compile(string query,ListeningStore? history,out string error)
  {
   error="";var terms=new List<Func<Track,bool>>();try
@@ -21,11 +21,12 @@ public static class TrackQuery
    foreach(Match match in Regex.Matches(query,"(?<not>-?)(?:(?<field>[a-zA-Z]+):(?<value>\"[^\"]*\"|\\S+)|(?<text>\"[^\"]*\"|\\S+))"))
    {
     string field=match.Groups["field"].Value.ToLowerInvariant(),value=(field.Length>0?match.Groups["value"].Value:match.Groups["text"].Value).Trim('"');Func<Track,ListeningStats> stats=t=>history?.Get(t)??new(){AddedAt=t.AddedAt};Func<Track,bool> test;
+    string folded=SearchText.Fold(value);
     switch(field)
     {
-     case "":test=t=>Contains(t.Title+" "+t.Artist+" "+t.Album+" "+t.AlbumArtist+" "+t.AudioPath,value);break;
-     case "artist":test=t=>Contains(t.Artist+" "+t.AlbumArtist,value);break;case "album":test=t=>Contains(t.Album,value);break;
-     case "format":test=t=>Contains(t.Codec,value)||System.IO.Path.GetExtension(t.AudioPath).TrimStart('.').Equals(value,StringComparison.OrdinalIgnoreCase);break;
+     case "":test=t=>Contains(t.Title+" "+t.Artist+" "+t.Album+" "+t.AlbumArtist+" "+t.AudioPath,folded);break;
+     case "artist":test=t=>Contains(t.Artist+" "+t.AlbumArtist,folded);break;case "album":test=t=>Contains(t.Album,folded);break;
+     case "format":test=t=>Contains(t.Codec,folded)||System.IO.Path.GetExtension(t.AudioPath).TrimStart('.').Equals(value,StringComparison.OrdinalIgnoreCase);break;
      case "year":case "bits":case "rate":case "rating":case "plays":case "duration":
       var compare=Numeric(value);test=t=>compare(field switch{"year"=>Year(t),"bits"=>t.Bits,"rate"=>t.SampleRate,"rating"=>t.Rating,"plays"=>stats(t).PlayCount,_=>t.Seconds});break;
      case "favorite":case "missing":if(!bool.TryParse(value,out bool flag))throw new FormatException("true veya false kullan: "+field);test=t=>(field=="favorite"?t.IsFavorite:!File.Exists(t.AudioPath))==flag;break;
@@ -79,7 +80,7 @@ public partial class MainWindow
   save.Click+=(_,_)=>
   {
    draft.Name=name.Text.Trim();draft.SmartQuery=query.Text.Trim();draft.SmartSort=((SmartPreset)sort.SelectedItem).Sort;
-   try{SavePlaylistDraft(draft,existing);playlistId=draft.Id;view="playlist";Search.Text="";RefreshView();owner.DialogResult=true;}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or NotSupportedException){preview.Text=L.T("Liste kaydedilemedi: ")+ex.Message;}
+   try{SavePlaylistDraft(draft,existing);playlistId=draft.Id;view="playlist";RefreshView();owner.DialogResult=true;}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or NotSupportedException){preview.Text=L.T("Liste kaydedilemedi: ")+ex.Message;}
   };owner.ShowDialog();
  }
 }

@@ -26,7 +26,7 @@ public partial class MainWindow : Window
   waveforms=new WaveformQueue(System.IO.Path.Combine(Paths.Data,"waveforms"),(t,data,error)=>{if(closed)return;Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>{if(closed||!library.Contains(t))return;t.Waveform=data;t.WaveformStatus=data!=null?L.T("Yerel analiz · krem: bas / turuncu: orta / mavi: tiz"):error;});});
   InitializeDetailPanel();InitializeLyrics();InitializeAlbumSort();InitializeCollections();InitializeArtistPhotos();InitializeArtistProfile();InitializeThemes();InitializeVisualizer();InitializeFavorites();InitializeListening();InitializeQueueManagement();InitializeSmartLists();
   DeviceChoice.ItemsSource=new[]{new DeviceOption(null,L.T("Windows varsayılan aygıtı"))};DeviceChoice.SelectedIndex=0;InitializeAudioFeatures();InitializePlayerControls();InitializeDesktopPlayback();InitializeDesktopPlayers();InitializeFullscreenPlayer();InitializeInterfaceCustomization();
-  InitializeTopBar();WindowRoot.IsEnabled=false;EmptyState.Visibility=Visibility.Collapsed;LibraryStats.Text=L.T("Arşivin hazırlanıyor…");Loaded+=LoadLibrary;
+  InitializeTopBar();InitializeSearchResults();WindowRoot.IsEnabled=false;EmptyState.Visibility=Visibility.Collapsed;LibraryStats.Text=L.T("Arşivin hazırlanıyor…");Loaded+=LoadLibrary;
   audio.Ended+=()=>Dispatcher.BeginInvoke(async ()=>{UpdateStreamTrack();await Advance(true);});
   audio.Failed+=message=>Dispatcher.BeginInvoke(()=>{resumePrepared=now!=null;resumeSeconds=audio.LastFailurePosition.TotalSeconds;Scope.Reset();SetSignal(message);Status.Text=message;});
   timer.Tick+=(_,_)=>{UpdateStreamTrack();UpdateListening();SyncPlaybackVisuals();UpdateDesktopPlayback();UpdateNextTrack();UpdateLyricsPlayback();UpdateVolumeControls();UpdateFullscreenAmbience();UpdateMiniPlayer();NotifyTrackChange();Scope.Running=IsVisible&&(!fullscreenPlayer||!fullscreenControlsIdle.Hidden)&&InterfaceSettings.Current.ShowVisualizer&&audio.IsPlaying&&audio.Scope!=null&&WindowState!=WindowState.Minimized;if(!dragging){Seek.Maximum=Math.Max(1,PlayerDuration.TotalSeconds);Seek.Value=PlayerPosition.TotalSeconds;}Elapsed.Text=FormatTime(PlayerPosition);TotalTime.Text=FormatTime(PlayerDuration);PlayIcon.Icon=audio.IsPlaying?"pause":"play";};timer.Start();
@@ -49,7 +49,9 @@ public partial class MainWindow : Window
  }
  void RefreshView()
  {
-  if(Tracks==null||playlists==null||!libraryReady)return;searchDelay.Stop();RecordNavigation();UpdateNavigation();UpdateSearchPrompt();string query=Search.Text.Trim();
+  if(Tracks==null||playlists==null||!libraryReady)return;searchDelay.Stop();RecordNavigation();UpdateNavigation();UpdateSearchPrompt();
+  // The top search shows its results in its own panel and never filters pages.
+  string query="";
   var queryMatch=TrackQuery.Compile(query,listening,out string queryError);
   IEnumerable<Track> list=query.Length==0?library:library.Where(queryMatch);
   SmartFilterError.Text=queryError;SmartFilterError.Visibility=Visible(queryError.Length>0);
@@ -74,7 +76,7 @@ public partial class MainWindow : Window
   }
   else if(view=="playlists")
   {
-   foreach(var smart in playlists.Items.Where(p=>p.SmartQuery!=null))smart.SmartCount=PlaylistStore.Resolve(smart,library,listening).Count;PageTitle.Text=L.T("Çalma listelerin");SectionTitle.Text=L.T("Senin seçkin");var matches=playlists.Items.Where(p=>query.Length==0||(p.Name+" "+p.Description).Contains(query,StringComparison.CurrentCultureIgnoreCase)).OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToList();PlaylistCards.ItemsSource=matches.Chunk(InterfaceSettings.Current.PlaylistColumns).ToArray();
+   foreach(var smart in playlists.Items.Where(p=>p.SmartQuery!=null))smart.SmartCount=PlaylistStore.Resolve(smart,library,listening).Count;PageTitle.Text=L.T("Çalma listelerin");SectionTitle.Text=L.T("Senin seçkin");var matches=playlists.Items.Where(p=>query.Length==0||SearchText.Contains(p.Name+" "+p.Description,query)).OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToList();PlaylistCards.ItemsSource=matches.Chunk(InterfaceSettings.Current.PlaylistColumns).ToArray();
    if(matches.Count==0){CollectionEmpty.Visibility=Visibility.Visible;EmptyPlaylistCreate.Visibility=Visibility.Visible;CollectionEmptyTitle.Text=query.Length>0?L.T("Liste bulunamadı."):L.T("Kendi seçkini oluştur.");CollectionEmptyHint.Text=L.T("Sevdiğin parçaları bir araya getir, listene bir kapak seç.");}
   }
   else
@@ -114,7 +116,7 @@ public partial class MainWindow : Window
  {
   if(!libraryReady||s is not Button {IsEnabled:true,Tag:Track track})return;
   var current=library.FirstOrDefault(t=>t.Path.Equals(track.Path,StringComparison.OrdinalIgnoreCase));if(current==null)return;
-  albumKey=current.AlbumKey;view="album";Search.Clear();searchDelay.Stop();RefreshView();e.Handled=true;
+  albumKey=current.AlbumKey;view="album";RefreshView();e.Handled=true;
  }
  async void AddFolder_Click(object s,RoutedEventArgs e){if(scanCts!=null)return;var dialog=new OpenFolderDialog{Title=L.T("Müzik arşivinin klasörünü seç"),Multiselect=false};if(dialog.ShowDialog(settingsWindow??this)==true){store.AddRoot(dialog.FolderName);RefreshLibraryRoots();RegisterFolderWatchers();await Scan([dialog.FolderName]);}}
  async void Rescan_Click(object s,RoutedEventArgs e){if(scanCts!=null)return;var roots=store.Roots();if(roots.Count==0){AddFolder_Click(s,e);return;}await Scan(roots);}
@@ -161,6 +163,7 @@ public partial class MainWindow : Window
  void Raw_Click(object s,RoutedEventArgs e)
  {
   var t=now??inspectedTrack;if(t==null){Status.Text=L.T("Önce bir parça oynat.");return;}
+  try{LibraryStore.EnsureProbe(t);}catch(Microsoft.Data.Sqlite.SqliteException ex){Status.Text=ex.Message;}
   var tabs=new TabControl();tabs.Items.Add(new TabItem{Header=L.T("FFprobe / tüm teknik veriler"),Content=new TextBox{Text=t.ProbeJson,IsReadOnly=true,AcceptsReturn=true,FontFamily=new("Consolas"),FontSize=12,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto}});
   var fields=new StackPanel{Margin=new Thickness(16)};fields.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"Ink");
   foreach(var field in t.Fields)

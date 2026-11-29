@@ -11,7 +11,7 @@ public partial class MainWindow
  string AudioSettingsPath=>Path.Combine(Paths.Data,"audio-settings.json");
  void InitializeAudioFeatures()
  {
-  audioPreferences=AudioPreferences.Load(AudioSettingsPath);gainStore=new(Path.Combine(Paths.Data,"replaygain"));
+  audioPreferences=AudioPreferences.Load(AudioSettingsPath);gainStore=new(Path.Combine(Paths.Data,"replaygain"));LoadEqualizer();
   updatingAudioChoices=true;
   if(audioPreferences.DeviceId is {} id){DeviceChoice.ItemsSource=new[]{new DeviceOption(null,L.T("Windows varsayılan aygıtı")),new DeviceOption(id,L.T("Kayıtlı ses aygıtı"))};DeviceChoice.SelectedIndex=1;}
   ModeChoice.SelectedIndex=audioPreferences.AutomaticOutput?2:audioPreferences.Exclusive?1:0;updatingAudioChoices=false;

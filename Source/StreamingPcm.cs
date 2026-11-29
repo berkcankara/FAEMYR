@@ -73,6 +73,10 @@ public sealed class DecoderWaveStream : WaveStream,IAbortableAudio
 public sealed class BufferedAudioSource : IWaveProvider,IRealtimeAudio,IDisposable
 {
  readonly IWaveProvider source;readonly Action abort;readonly object gate=new();readonly byte[] ring;readonly Thread producer;int head,used;bool ended,disposed,primed;Exception? error;
+ readonly TaskCompletionSource exited=new(TaskCreationOptions.RunContinuationsAsynchronously);
+ // Completes once the producer has left the source for good; only then may
+ // the source chain be disposed without racing an in-flight read.
+ public Task Exited=>exited.Task;
  public WaveFormat WaveFormat=>source.WaveFormat;
  public bool EndOfStream{get{lock(gate)return ended&&used==0;}}
  public bool Buffering{get{lock(gate)return !ended&&used==0;}}
@@ -92,10 +96,13 @@ public sealed class BufferedAudioSource : IWaveProvider,IRealtimeAudio,IDisposab
     lock(gate){if(disposed)return;int tail=(head+used)%ring.Length,first=Math.Min(n,ring.Length-tail);block.AsSpan(0,first).CopyTo(ring.AsSpan(tail));block.AsSpan(first,n-first).CopyTo(ring);used+=n;Monitor.PulseAll(gate);}
    }
   }catch(Exception ex){lock(gate){if(!disposed)error=ex;ended=true;Monitor.PulseAll(gate);}}
+  finally{exited.TrySetResult();}
  }
  public int Read(byte[] buffer,int offset,int count)
  {
   lock(gate){if(error!=null)throw new IOException("PCM akışı güvenli biçimde durduruldu.",error);if(!primed&&!ended&&used<Math.Min(ring.Length/2,WaveFormat.AverageBytesPerSecond/10))return 0;primed=true;int n=Math.Min(count-count%WaveFormat.BlockAlign,used);int first=Math.Min(n,ring.Length-head);ring.AsSpan(head,first).CopyTo(buffer.AsSpan(offset));ring.AsSpan(0,n-first).CopyTo(buffer.AsSpan(offset+first));head=(head+n)%ring.Length;used-=n;if(n==0&&!ended)primed=false;Monitor.PulseAll(gate);return n;}
  }
- public void Dispose(){lock(gate){if(disposed)return;disposed=true;Monitor.PulseAll(gate);}abort();if(producer!=Thread.CurrentThread&&!producer.Join(5000))throw new IOException("Decoder zamanında kapanmadı.");}
+ // Signals the producer and aborts the decoder without waiting for it.
+ public Task Release(){bool first;lock(gate){first=!disposed;disposed=true;Monitor.PulseAll(gate);}if(first)abort();return exited.Task;}
+ public void Dispose(){lock(gate){if(disposed)return;}Release();if(producer!=Thread.CurrentThread&&!producer.Join(5000))throw new IOException("Decoder zamanında kapanmadı.");}
 }

@@ -38,12 +38,20 @@ public static class DesktopPlaybackTests
    Check(buttons.Count==3&&buttons[0].Description=="Önceki parça"&&buttons[1].Description=="Oynat"&&buttons[2].Description=="Sonraki parça","Taskbar exposes previous / play / next in order");
    Check(buttons[1].IsEnabled&&!buttons[0].IsEnabled&&!buttons[2].IsEnabled,"Idle taskbar controls reflect saved queue");
    int registered=Field<List<int>>(window,"mediaHotkeys").Count,fallback=Field<HashSet<int>>(window,"fallbackMediaKeys").Count;bool fallbackActive=Field<IntPtr>(window,"mediaKeyboardHook")!=IntPtr.Zero;
-   Check(registered+fallback==4&&(fallback==0||fallbackActive),"All four global multimedia keys covered by registration or transport-only fallback");
+   // With a Windows media session (SMTC) Windows routes media keys to that
+   // session; Faemyr deliberately registers no global hotkeys or keyboard hook.
+   bool smtc=Field<object?>(window,"windowsMedia")!=null;
+   if(smtc)Check(registered==0&&fallback==0&&!fallbackActive,"SMTC owns media keys; no global hotkeys or keyboard hook registered");
+   else Check(registered+fallback==4&&(fallback==0||fallbackActive),"All four global multimedia keys covered by registration or transport-only fallback");
+   var queueAction=typeof(MainWindow).GetMethod("QueueDesktopAction",BindingFlags.Instance|BindingFlags.NonPublic)!;
+   void Transport(DesktopMediaAction action)=>queueAction.Invoke(window,[action]);
    // Use the real native message queue of this test window, never other apps or
    // synthetic keyboard input. This also exercises hook dispatch while minimized.
    window.WindowState=WindowState.Minimized;
    void Hotkey(int index)
    {
+    // SMTC button presses enter the player through the same transport queue.
+    if(smtc){Transport(DesktopMediaKeys.Bindings[index].Action);return;}
     if(Field<List<int>>(window,"mediaHotkeys").Contains(DesktopMediaKeys.BaseId+index)){if(!PostMessage(handle,0x312,new IntPtr(DesktopMediaKeys.BaseId+index),IntPtr.Zero))throw new Exception("Message queue rejected media event");return;}
     // Exercise this app's callback directly with a synthetic media-only record;
     // do not inject input into Windows or touch other applications.
@@ -54,8 +62,18 @@ public static class DesktopPlaybackTests
    Hotkey(0);await Until(()=>audio.IsPaused);await Task.Delay(150);Check(!audio.DeviceStarted&&buttons[1].Description=="Oynat","Media Pause stops endpoint and restores play icon");
    Hotkey(2);await Until(()=>Field<Track>(window,"now").Path==paths[1]&&audio.IsPlaying);Check(window.WindowState==WindowState.Minimized,"Next changes track without opening main window");
    Hotkey(1);await Until(()=>Field<Track>(window,"now").Path==paths[0]&&audio.IsPlaying);Check(true,"Media Previous returns to previous queue item");
-   PostMessage(handle,0x319,handle,new IntPtr(47L<<16));await Until(()=>audio.IsPaused);Check(!audio.DeviceStarted,"Discrete PAUSE app command reaches endpoint stop");
-   PostMessage(handle,0x319,handle,new IntPtr(46L<<16));await Until(()=>audio.IsPlaying);Check(true,"Discrete PLAY app command resumes");
+   if(smtc)
+   {
+    // WM_APPCOMMAND is left to Windows' SMTC routing; exercise discrete Pause/Play
+    // through the session's transport path instead of the window message.
+    Transport(DesktopMediaAction.Pause);await Until(()=>audio.IsPaused);Check(!audio.DeviceStarted,"Discrete SMTC Pause reaches endpoint stop");
+    Transport(DesktopMediaAction.Play);await Until(()=>audio.IsPlaying);Check(true,"Discrete SMTC Play resumes");
+   }
+   else
+   {
+    PostMessage(handle,0x319,handle,new IntPtr(47L<<16));await Until(()=>audio.IsPaused);Check(!audio.DeviceStarted,"Discrete PAUSE app command reaches endpoint stop");
+    PostMessage(handle,0x319,handle,new IntPtr(46L<<16));await Until(()=>audio.IsPlaying);Check(true,"Discrete PLAY app command resumes");
+   }
    Hotkey(3);await Until(()=>!audio.IsPlaying&&!audio.IsPaused);Check(!audio.DeviceStarted,"Media Stop closes endpoint");
    void Click(int index){if(!PostMessage(handle,0x111,new IntPtr((0x1800<<16)|index),IntPtr.Zero))throw new Exception("Thumbnail click message rejected");}
    Click(1);await Until(()=>audio.IsPlaying);Check(true,"Taskbar Play click uses same playback flow");

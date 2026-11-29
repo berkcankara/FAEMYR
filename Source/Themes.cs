@@ -20,10 +20,12 @@ public static class Themes
   if(!Choices.Any(t=>t.Id==id))id="dark";Current=id;
   string[] names=["Canvas","Surface","PanelSurface","PlayerSurface","CaptionSurface","ControlSurface","HoverSurface","SelectedSurface","Line","Ink","Muted","Accent","OnAccent","GlassSurface","HeaderSurface","AlternateSurface"];
   string[] values=id switch{
-   "oled"=>["#000000","#000000","#FF000000","#FF000000","#000000","#000000","#111111","#181818","#242424","#F0F0F0","#A0A0A0","#C8F281","#142015","#FF000000","#FF000000","#00000000"],
-   "light"=>["#F4F3F1","#FFFFFF","#E6FFFFFF","#F2FFFFFF","#F4F3F1","#E7E6E3","#DCDAD7","#DAD6CF","#D1CECA","#191919","#65615D","#486129","#FFFFFF","#B3F4F3F1","#D9E9E6E2","#09101010"],
-   "warm"=>["#171310","#241E19","#D91D1814","#ED211B16","#14110E","#332B23","#43382E","#4A3E31","#46392F","#F5EBDE","#B8AA98","#E7B776","#21170C","#B3171310","#80312620","#09FFFFFF"],
-   _=>["#0B0B0B","#181818","#D9111111","#ED181818","#080808","#242424","#303030","#353535","#303030","#F0F0F0","#A0A0A0","#C8F281","#142015","#B30B0B0B","#80202020","#09FFFFFF"]};
+   "oled"=>["#000000","#000000","#FF000000","#FF000000","#000000","#000000","#111111","#181818","#242424","#F0F0F0","#A0A0A0","#C8F281","#142015","#FF000000","#FF000000","#12FFFFFF"],
+   "light"=>["#F4F3F1","#FFFFFF","#E6FFFFFF","#F2FFFFFF","#F4F3F1","#E7E6E3","#DCDAD7","#DAD6CF","#D1CECA","#191919","#65615D","#486129","#FFFFFF","#B3F4F3F1","#D9E9E6E2","#10101010"],
+   "warm"=>["#171310","#241E19","#D91D1814","#ED211B16","#14110E","#332B23","#43382E","#4A3E31","#46392F","#F5EBDE","#B8AA98","#E7B776","#21170C","#B3171310","#80312620","#12FFFFFF"],
+   _=>["#0B0B0B","#181818","#D9111111","#ED181818","#080808","#242424","#303030","#353535","#303030","#F0F0F0","#A0A0A0","#C8F281","#142015","#B30B0B0B","#80202020","#12FFFFFF"]};
+  // Alternate track rows stay translucent so they read on album artwork and
+  // every theme, and remain lighter than the hover and selection surfaces.
   baseColors.Clear();for(int i=0;i<names.Length;i++)baseColors[names[i]]=(Color)ColorConverter.ConvertFromString(values[i]);
   baseColors["SidebarSurface"]=baseColors["PanelSurface"];baseColors["LyricsSurface"]=baseColors["Surface"];baseColors["UpNextSurface"]=baseColors["Surface"];baseColors["AlbumTint"]=Color.FromRgb(48,48,48);
   DefaultAccent=values[11];ApplyAppearance();
@@ -32,7 +34,7 @@ public static class Themes
  {
   Appearance.Validate();var accent=(Color)ColorConverter.ConvertFromString(Appearance.Accent??DefaultAccent);var playing=(Color)ColorConverter.ConvertFromString(Appearance.PlayingColor??Appearance.Accent??DefaultAccent);
   void Set(string key,Color c){var b=new SolidColorBrush(c);b.Freeze();Application.Current.Resources[key]=b;}
-  Color Custom(string key,Color fallback){if(Current=="oled"&&new[]{"Canvas","SidebarSurface","PanelSurface","PlayerSurface","CaptionSurface","Surface","ControlSurface","GlassSurface","HeaderSurface","LyricsSurface","UpNextSurface","AlbumTint","AlternateSurface"}.Contains(key))return key=="AlternateSurface"?Colors.Transparent:Colors.Black;if(!Appearance.Colors.TryGetValue(key,out string? text))return fallback;var color=(Color)ColorConverter.ConvertFromString(text);color.A=fallback.A;return color;}
+  Color Custom(string key,Color fallback){if(Current=="oled"&&new[]{"Canvas","SidebarSurface","PanelSurface","PlayerSurface","CaptionSurface","Surface","ControlSurface","GlassSurface","HeaderSurface","LyricsSurface","UpNextSurface","AlbumTint"}.Contains(key))return Colors.Black;if(!Appearance.Colors.TryGetValue(key,out string? text))return fallback;var color=(Color)ColorConverter.ConvertFromString(text);color.A=fallback.A;return color;}
   foreach(var item in baseColors)Set(item.Key,Custom(item.Key,item.Value));
   // Resolve the player's translucent theme color once; all three workspace
   // regions then share the same opaque color, without stacking transparency.

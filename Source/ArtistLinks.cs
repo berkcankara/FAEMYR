@@ -82,7 +82,7 @@ public static class ArtistCatalog
   return replacements.Length==1?replacements[0]:null;
  }
  public static List<ArtistCard> Cards(IEnumerable<Track> tracks,string query="")=>Profiles(tracks).GroupBy(x=>x.Name,Identity)
-  .Where(g=>query.Length==0||g.Key.Contains(query,StringComparison.CurrentCultureIgnoreCase))
+  .Where(g=>query.Length==0||SearchText.Contains(g.Key,query))
   .OrderBy(g=>g.Key,StringComparer.CurrentCultureIgnoreCase)
   .Select(g=>new ArtistCard{Name=g.Key,Cover=g.Select(x=>x.Track.Cover).FirstOrDefault(System.IO.File.Exists),Albums=g.Select(x=>x.Track.AlbumKey).Distinct().Count(),Tracks=g.Count()}).ToList();
 }
@@ -123,8 +123,8 @@ public partial class MainWindow
  void OpenArtist(string name)
  {
   if(string.IsNullOrWhiteSpace(name)||ArtistCatalog.ResolveProfile(library,name.Trim()) is not {} profile)return;
-  if(fullscreenPlayer)ExitFullscreenPlayer();artistName=profile;view="artist";
-  if(Search.Text.Length>0)Search.Text="";else RefreshView();
+  CloseSearchResults();if(fullscreenPlayer)ExitFullscreenPlayer();artistName=profile;view="artist";
+  RefreshView();
   if(Albums.Items.Count>0)Albums.ScrollIntoView(Albums.Items[0]);
  }
  void ArtistLinkRequested(object sender,RoutedEventArgs e)

@@ -45,12 +45,15 @@ public partial class MainWindow
   newPath=System.IO.Path.GetFullPath(newPath);if(!File.Exists(newPath))return;if(favorites.LoadError.Length>0)throw new InvalidDataException(L.T("Favoriler okunamadığı için eşleştirme yapılmadı: ")+favorites.LoadError);var mapping=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);var replacements=library.Where(t=>t.AudioPath.Equals(oldPath,StringComparison.OrdinalIgnoreCase)).ToArray();
   foreach(var t in replacements)
   {
+   // The old row is deleted below; load its raw probe first so the relinked
+   // record keeps it.
+   store.EnsureProbe(t);
    string previous=t.Path;if(t.IsCue){var cue=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(newPath)!,System.IO.Path.GetFileName(t.CueSheetPath));if(File.Exists(cue))t.CueSheetPath=cue;t.Path=t.CueSheetPath+"#track="+t.Number;t.SourcePath=newPath;}else t.Path=newPath;
    t.Modified=File.GetLastWriteTimeUtc(newPath).Ticks;t.SourceModified=t.Modified;t.FileSize=new FileInfo(newPath).Length;t.FileSignature=LibraryFingerprint.Read(newPath);mapping[previous]=t.Path;store.Delete(previous);
   }
   if(mapping.Count==0)return;store.SaveMany(replacements);favorites.Relocate(mapping);foreach(var item in mapping)listening.Relocate(item.Key,item.Value);
   foreach(var playlist in playlists.Items)playlist.Tracks=playlist.Tracks.Select(p=>mapping.GetValueOrDefault(p,p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-  foreach(var t in queue.Concat(now==null?[]:new[]{now}).Distinct())if(mapping.TryGetValue(t.Path,out string? next)){t.Path=next;var replacement=replacements.First(x=>x.Path==next);t.CueSheetPath=replacement.CueSheetPath;t.SourcePath=replacement.SourcePath;t.SourceModified=replacement.SourceModified;t.Modified=replacement.Modified;t.FileSize=replacement.FileSize;t.FileSignature=replacement.FileSignature;}
+  foreach(var t in queue.Concat(now==null?[]:new[]{now}).Distinct())if(mapping.TryGetValue(t.Path,out string? next)){t.Path=next;var replacement=replacements.First(x=>x.Path==next);t.CueSheetPath=replacement.CueSheetPath;t.SourcePath=replacement.SourcePath;t.SourceModified=replacement.SourceModified;t.Modified=replacement.Modified;t.FileSize=replacement.FileSize;t.FileSignature=replacement.FileSignature;t.ProbeJson=replacement.ProbeJson;}
   if(now!=null)ShowTrackDetails(now);SavePlaylists();SaveSession(false);
  }
 }

@@ -29,7 +29,7 @@ public partial class MainWindow
  void Artists_Click(object s,RoutedEventArgs e){view="artists";RefreshView();}
  void Artist_Click(object s,RoutedEventArgs e)=>OpenArtist((string)((Button)s).Tag);
  void Playlists_Click(object s,RoutedEventArgs e){view="playlists";RefreshView();}
- void Playlist_Click(object s,RoutedEventArgs e){playlistId=(string)((Button)s).Tag;view="playlist";Search.Text="";RefreshView();}
+ void Playlist_Click(object s,RoutedEventArgs e){playlistId=(string)((Button)s).Tag;view="playlist";RefreshView();}
  void NewPlaylist_Click(object s,RoutedEventArgs e)=>EditPlaylist(null);
  void EditPlaylist_Click(object s,RoutedEventArgs e){if(CurrentPlaylist is {} p){if(p.SmartQuery!=null)EditSmartPlaylist(p);else EditPlaylist(p);}}
  void DeletePlaylist_Click(object s,RoutedEventArgs e)
@@ -81,7 +81,7 @@ public partial class MainWindow
    try{
     if(initial!=null&&!draft.Tracks.Contains(initial.Path,StringComparer.OrdinalIgnoreCase))draft.Tracks.Add(initial.Path);
     SavePlaylistDraft(draft,existing);
-    playlistId=draft.Id;view="playlist";Search.Text="";RefreshView();dialog.DialogResult=true;
+    playlistId=draft.Id;view="playlist";RefreshView();dialog.DialogResult=true;
    }catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or NotSupportedException){MessageBox.Show(dialog,L.T("Liste kaydedilemedi: ")+ex.Message,"Faemyr");}
   };
   dialog.Loaded+=(_,_)=>name.Focus();dialog.ShowDialog();

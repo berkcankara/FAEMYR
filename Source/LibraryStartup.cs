@@ -12,7 +12,7 @@ public partial class MainWindow
  async void LoadLibrary(object sender,RoutedEventArgs e)
  {
   Loaded-=LoadLibrary;
-  searchDelay.Tick+=(_,_)=>{searchDelay.Stop();RefreshView();};
+  searchDelay.Tick+=(_,_)=>{searchDelay.Stop();UpdateSearchResults();};
   try
   {
    var loaded=await Task.Run(()=>
@@ -108,7 +108,7 @@ public sealed class BitrateQueue : IDisposable
     await available.WaitAsync(cancel.Token);if(!items.TryDequeue(out var track))continue;
     try
     {
-     var snapshot=new Track{Path=track.Path,Seconds=track.Seconds,ProbeJson=track.ProbeJson};
+     var snapshot=new Track{Path=track.Path,Seconds=track.Seconds,ProbeJson=track.ProbeDeferredFrom is {} source?LibraryStore.ReadProbe(source):track.ProbeJson};
      MetadataReader.UpdateBitrate(snapshot);cancel.Token.ThrowIfCancellationRequested();
      if(snapshot.BitRate>0)completed(track,snapshot.BitRate,snapshot.BitRateSource);
     }

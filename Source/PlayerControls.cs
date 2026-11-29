@@ -51,7 +51,7 @@ public partial class MainWindow
  ScrollViewer? CurrentScroll()=>view=="artist"?ArtistProfileScroll:FindScroll(view switch{"albums"=>Albums,"artists"=>Artists,"playlists"=>PlaylistCards,"favorites" when favoritesTab=="albums"=>Albums,_=>Tracks});
  PlayerSession CaptureSession()
  {
-  var scroll=CurrentScroll();return new(){Queue=queue.Select(t=>t.Path).ToList(),QueueIndex=queueIndex,TrackPath=now?.Path,Seconds=PlayerPosition.TotalSeconds,View=view,AlbumKey=albumKey,ArtistName=artistName,PlaylistId=playlistId,Search=Search.Text,FavoritesTab=favoritesTab,SelectedPath=(Tracks.SelectedItem as Track)?.Path,ScrollOffset=scroll?.VerticalOffset??0,HorizontalOffset=scroll?.HorizontalOffset??0,PanelOffset=DetailScroll.VerticalOffset,Shuffle=order.Shuffle,Repeat=order.Repeat,Order=order.Capture(),SmartViewIndex=SmartView.SelectedIndex};
+  var scroll=CurrentScroll();return new(){Queue=queue.Select(t=>t.Path).ToList(),QueueIndex=queueIndex,TrackPath=now?.Path,Seconds=PlayerPosition.TotalSeconds,View=view,AlbumKey=albumKey,ArtistName=artistName,PlaylistId=playlistId,Search="",FavoritesTab=favoritesTab,SelectedPath=(Tracks.SelectedItem as Track)?.Path,ScrollOffset=scroll?.VerticalOffset??0,HorizontalOffset=scroll?.HorizontalOffset??0,PanelOffset=DetailScroll.VerticalOffset,Shuffle=order.Shuffle,Repeat=order.Repeat,Order=order.Capture(),SmartViewIndex=SmartView.SelectedIndex};
  }
  void SaveSession(bool closing)
  {
@@ -73,8 +73,7 @@ public partial class MainWindow
   if(view=="album"&&!library.Any(t=>t.AlbumKey==albumKey))view="albums";
   if(view=="artist"){if(ArtistCatalog.ResolveSavedProfile(library,artistName) is {} restoredArtist)artistName=restoredArtist;else view="artists";}
   if(view=="playlist"&&CurrentPlaylist==null)view="playlists";
-  favoritesTab=saved.FavoritesTab=="albums"?"albums":"tracks";Search.Text=saved.Search??"";searchDelay.Stop();
-  if(now!=null){ShowTrackDetails(now);SetSignal(L.T("Oturum geri yüklendi · oynatılmayı bekliyor"));}RefreshView();
+  favoritesTab=saved.FavoritesTab=="albums"?"albums":"tracks";  if(now!=null){ShowTrackDetails(now);SetSignal(L.T("Oturum geri yüklendi · oynatılmayı bekliyor"));}RefreshView();
   Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle,()=>
   {
    if(closed)return;if(Tracks.ItemsSource is IEnumerable<Track> rows)Tracks.SelectedItem=rows.FirstOrDefault(t=>t.Path==saved.SelectedPath);

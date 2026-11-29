@@ -28,7 +28,8 @@ public sealed class Track : System.ComponentModel.INotifyPropertyChanged
  long bitRate;
  public long BitRate {get=>bitRate;set{if(bitRate==value)return;bitRate=value;PropertyChanged?.Invoke(this,new(nameof(BitRate)));PropertyChanged?.Invoke(this,new(nameof(BitRateLabel)));PropertyChanged?.Invoke(this,new(nameof(BitRateHint)));}} public string BitRateSource {get;set;}="";
  public string BitRateLabel=>BitRate>0?$"{BitRate/1000.0:N0} kbps":"—";
- public string BitRateHint=>"Ortalama bitrate · "+BitRateSource+(IsCue?" · CUE kaynak dosyasının ortalaması":"")+(System.IO.Path.GetExtension(AudioPath).Equals(".wv",StringComparison.OrdinalIgnoreCase)?" · .wvc düzeltme dosyası hariç":"");
+ // BitRateSource is stored in Turkish in the library; translate it only for display.
+ public string BitRateHint=>L.T("Ortalama bitrate")+(BitRateSource.Length>0?" · "+L.T(BitRateSource):"")+(IsCue?" · "+L.T("CUE kaynak dosyasının ortalaması"):"")+(System.IO.Path.GetExtension(AudioPath).Equals(".wv",StringComparison.OrdinalIgnoreCase)?" · "+L.T(".wvc düzeltme dosyası hariç"):"");
  public string Path {get;set;}=""; public string Title {get;set;}=""; public string Artist {get;set;}="";
  public string SourcePath{get;set;}="";public string CueSheetPath{get;set;}="";public long CueStartFrame{get;set;}public long? CueEndFrame{get;set;}
  public long FileSize{get;set;}public DateTimeOffset AddedAt{get;set;}
@@ -59,7 +60,12 @@ public sealed class Track : System.ComponentModel.INotifyPropertyChanged
  [System.Text.Json.Serialization.JsonIgnore] public bool IsDsd=>System.IO.Path.GetExtension(Path).ToLowerInvariant() is ".dsf" or ".dff"||Codec.StartsWith("dsd",StringComparison.OrdinalIgnoreCase)||Codec.Equals("dst",StringComparison.OrdinalIgnoreCase);
  public uint Number {get;set;} public uint Disc {get;set;} public double Seconds {get;set;} public long Modified {get;set;}
  [System.Text.Json.Serialization.JsonIgnore] public uint AlbumDisc=>AlbumDiscs.Number(this);
- public List<MetadataField> Fields {get;set;}=[]; public string ProbeJson {get;set;}="";
+ public List<MetadataField> Fields {get;set;}=[];
+ string probeJson="";
+ // Raw ffprobe output is only needed on demand. A library load leaves it in
+ // the database; ProbeDeferredFrom names the row that still holds it.
+ public string ProbeJson {get=>probeJson;set{probeJson=value??"";ProbeDeferredFrom=null;}}
+ [System.Text.Json.Serialization.JsonIgnore] public string? ProbeDeferredFrom{get;internal set;}
  public string Duration => TimeSpan.FromSeconds(Seconds).ToString(Seconds>=3600?@"h\:mm\:ss":@"m\:ss");
  public string Quality => IsDsd?L.T($"DSD{(DsdRate>0?DsdRate/44100:0)} · {DsdRate/1000000.0:0.####} MHz · {Channels} kanal"):L.T($"{Codec.ToUpperInvariant()} · {(Bits>0?Bits+" bit":L.T("kodlanmış ses"))} / {SampleRate/1000.0:0.###} kHz · {Channels} kanal");
  public string AlbumKey => AlbumArtist+"\u001f"+Album+(string.IsNullOrEmpty(AlbumEditionKey)?"":"\u001f"+AlbumEditionKey);
@@ -112,16 +118,17 @@ public sealed class LibraryStore : IDisposable
   var localCovers=Directory.Exists(covers)?Directory.EnumerateFiles(covers).ToDictionary(p=>System.IO.Path.GetFileName(p)!,p=>p,StringComparer.OrdinalIgnoreCase):new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
   using var cmd=db.CreateCommand();cmd.CommandText="PRAGMA encoding";
   bool utf8=string.Equals(cmd.ExecuteScalar() as string,"UTF-8",StringComparison.OrdinalIgnoreCase);
-  cmd.CommandText=utf8?"SELECT CAST(json AS BLOB) FROM tracks":"SELECT json FROM tracks";using var r=cmd.ExecuteReader();
+  cmd.CommandText=utf8?"SELECT CAST(json AS BLOB),path FROM tracks":"SELECT json,path FROM tracks";using var r=cmd.ExecuteReader();
   var tracks=new Dictionary<string,Track>(StringComparer.OrdinalIgnoreCase);
   // Common immutable tags (artist, album, year, codec, etc.) can share one
   // instance across tracks. Keep the lookup bounded even with unique tags.
   var commonFields=new HashSet<MetadataField>();
   while(r.Read())try
   {
-   var t=utf8?JsonSerializer.Deserialize<Track>(r.GetFieldValue<byte[]>(0)):JsonSerializer.Deserialize<Track>(r.GetString(0));
+   var t=utf8?JsonSerializer.Deserialize<Track>(r.GetFieldValue<byte[]>(0),DeferredProbe):JsonSerializer.Deserialize<Track>(r.GetString(0),DeferredProbe);
    if(t==null||string.IsNullOrWhiteSpace(t.Path))continue;
-   t.Title??="";t.Artist??="";t.Album??="";t.AlbumArtist??=t.Artist;t.Cover??="";t.Codec??="";t.SampleFormat??="";t.WavPackInfo??="";t.ProbeJson??="";t.BitRateSource??="";t.SourcePath??="";t.CueSheetPath??="";t.AlbumEditionKey??="";t.EditionLabel??="";t.FileSignature??="";
+   t.Title??="";t.Artist??="";t.Album??="";t.AlbumArtist??=t.Artist;t.Cover??="";t.Codec??="";t.SampleFormat??="";t.WavPackInfo??="";t.BitRateSource??="";t.SourcePath??="";t.CueSheetPath??="";t.AlbumEditionKey??="";t.EditionLabel??="";t.FileSignature??="";
+   t.ProbeDeferredFrom=r.GetString(1);
    t.Fields??=[];
    t.Fields.RemoveAll(f=>f==null);
    for(int i=0;i<t.Fields.Count;i++)
@@ -140,8 +147,25 @@ public sealed class LibraryStore : IDisposable
  }
  public List<string> Roots(){using var cmd=db.CreateCommand();cmd.CommandText="SELECT path FROM roots";using var r=cmd.ExecuteReader();var a=new List<string>();while(r.Read())a.Add(r.GetString(0));return a;}
  public void AddRoot(string path){using var c=db.CreateCommand();c.CommandText="INSERT OR IGNORE INTO roots VALUES($p)";c.Parameters.AddWithValue("$p",path);c.ExecuteNonQuery();}
- public void Save(Track t){using var c=db.CreateCommand();c.CommandText="INSERT INTO tracks VALUES($p,$j) ON CONFLICT(path) DO UPDATE SET json=$j";c.Parameters.AddWithValue("$p",t.Path);c.Parameters.AddWithValue("$j",JsonSerializer.Serialize(t));c.ExecuteNonQuery();}
- public void SaveMany(IEnumerable<Track> tracks){using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText="INSERT INTO tracks VALUES($p,$j) ON CONFLICT(path) DO UPDATE SET json=$j";var p=cmd.Parameters.Add("$p",SqliteType.Text);var j=cmd.Parameters.Add("$j",SqliteType.Text);foreach(var track in tracks){p.Value=track.Path;j.Value=JsonSerializer.Serialize(track);cmd.ExecuteNonQuery();}tx.Commit();}
+ // Library loads skip the raw ffprobe text: it is most of the database and is
+ // only shown on request. The schema and stored rows are unchanged.
+ static readonly JsonSerializerOptions DeferredProbe=new(){TypeInfoResolver=new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver{Modifiers={info=>{if(info.Type==typeof(Track))for(int i=info.Properties.Count-1;i>=0;i--)if(info.Properties[i].Name==nameof(Track.ProbeJson))info.Properties.RemoveAt(i);}}}};
+ // A track whose probe was not loaded keeps the stored value from its source
+ // row, so saving never erases data the save did not read.
+ const string Upsert="INSERT INTO tracks VALUES($p,CASE WHEN $s IS NULL THEN $j ELSE coalesce((SELECT json_set($j,'$.ProbeJson',json_extract(o.json,'$.ProbeJson')) FROM tracks o WHERE o.path=$s AND json_type(o.json,'$.ProbeJson')='text'),$j) END) ON CONFLICT(path) DO UPDATE SET json=excluded.json";
+ public void Save(Track t){using var c=db.CreateCommand();c.CommandText=Upsert;c.Parameters.AddWithValue("$p",t.Path);c.Parameters.AddWithValue("$j",JsonSerializer.Serialize(t));c.Parameters.AddWithValue("$s",(object?)t.ProbeDeferredFrom??DBNull.Value);c.ExecuteNonQuery();}
+ public void SaveMany(IEnumerable<Track> tracks){using var tx=db.BeginTransaction();using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText=Upsert;var p=cmd.Parameters.Add("$p",SqliteType.Text);var j=cmd.Parameters.Add("$j",SqliteType.Text);var s=cmd.Parameters.Add("$s",SqliteType.Text);foreach(var track in tracks){p.Value=track.Path;j.Value=JsonSerializer.Serialize(track);s.Value=(object?)track.ProbeDeferredFrom??DBNull.Value;cmd.ExecuteNonQuery();}tx.Commit();}
+ // Reads one track's raw probe text on demand. Uses its own read-only
+ // connection, so it is safe from any thread.
+ public static string ReadProbe(string path,string? directory=null)
+ {
+  string file=System.IO.Path.Combine(directory??Paths.Data,"library.db");if(!File.Exists(file))return "";
+  using var connection=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Mode=SqliteOpenMode.ReadOnly}.ToString());connection.Open();
+  using var cmd=connection.CreateCommand();cmd.CommandText="SELECT json_extract(json,'$.ProbeJson') FROM tracks WHERE path=$p";cmd.Parameters.AddWithValue("$p",path);
+  return cmd.ExecuteScalar() as string??"";
+ }
+ public static void EnsureProbe(Track t,string? directory=null){if(t.ProbeDeferredFrom is {} source)t.ProbeJson=ReadProbe(source,directory);}
+ public void EnsureProbe(Track t)=>EnsureProbe(t,directory);
  public void Delete(string path){using var c=db.CreateCommand();c.CommandText="DELETE FROM tracks WHERE path=$p";c.Parameters.AddWithValue("$p",path);c.ExecuteNonQuery();}
  public void DeleteMany(IEnumerable<string> paths){using var tx=db.BeginTransaction();using var c=db.CreateCommand();c.Transaction=tx;c.CommandText="DELETE FROM tracks WHERE path=$p";var p=c.Parameters.Add("$p",SqliteType.Text);foreach(var path in paths){p.Value=path;c.ExecuteNonQuery();}tx.Commit();}
  public void Dispose()=>db.Dispose();

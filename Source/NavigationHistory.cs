@@ -27,7 +27,7 @@ public partial class MainWindow
  void Back_Click(object sender,RoutedEventArgs e)=>NavigateBack();
  void NavigateBack()
  {
-  if(!libraryReady||settingsWindow!=null||navigationHistory.Count==0)return;
+  if(!libraryReady||navigationHistory.Count==0)return;
   var previous=navigationHistory[^1];navigationHistory.RemoveAt(navigationHistory.Count-1);
   navigatingBack=true;
   try
@@ -36,7 +36,7 @@ public partial class MainWindow
    if(view=="album"&&!library.Any(t=>t.AlbumKey==albumKey))view="albums";
    if(view=="artist"&&!ArtistCatalog.ProfileNames(library).Contains(artistName))view="artists";
    if(view=="playlist"&&CurrentPlaylist==null)view="playlists";
-   Search.Text=previous.Query;searchDelay.Stop();RefreshView();
+   RefreshView();
   }
   finally{navigatingBack=false;}
   string expected=navigationPlace?.Key??"";

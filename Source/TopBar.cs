@@ -20,18 +20,18 @@ public partial class MainWindow
   Search.LostKeyboardFocus+=(_,_)=>{topSearchDelay.Stop();topSearchDelay.Start();};
   Search.PreviewMouseLeftButtonDown+=(_,_)=>SetTopSearchExpanded(true);
   Search.TextChanged+=(_,_)=>UpdateTopBarState();
-  topSearchDelay.Tick+=(_,_)=>{topSearchDelay.Stop();if(!TopSearchHost.IsMouseOver&&!Search.IsKeyboardFocusWithin)SetTopSearchExpanded(false);};
+  topSearchDelay.Tick+=(_,_)=>{topSearchDelay.Stop();if(!TopSearchHost.IsMouseOver&&!Search.IsKeyboardFocusWithin&&!SearchResultsOpen)SetTopSearchExpanded(false);};
   TitleBar.SizeChanged+=(_,_)=>UpdateTopBarBounds();TopNavigation.SizeChanged+=(_,_)=>UpdateTopBarBounds();TopWindowControls.SizeChanged+=(_,_)=>UpdateTopBarBounds();
   SidebarBorder.SizeChanged+=(_,_)=>UpdateTopBarBounds();
   PreviewKeyDown+=(_,e)=>
   {
-   if(e.Handled||fullscreenPlayer||settingsWindow!=null)return;
+   if(e.Handled||fullscreenPlayer)return;
    var key=e.Key==Key.System?e.SystemKey:e.Key;
    if(key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control){SetTopSearchExpanded(true);Search.Focus();Search.SelectAll();e.Handled=true;}
-   else if(key==Key.Escape&&Keyboard.Modifiers==ModifierKeys.None&&Search.IsKeyboardFocusWithin){Search.Clear();Keyboard.ClearFocus();BackButton.Focus();SetTopSearchExpanded(false);e.Handled=true;}
+   else if(key==Key.Escape&&Keyboard.Modifiers==ModifierKeys.None&&Search.IsKeyboardFocusWithin){CloseSearchResults();Search.Clear();Keyboard.ClearFocus();BackButton.Focus();SetTopSearchExpanded(false);e.Handled=true;}
    else if(key==Key.Left&&Keyboard.Modifiers==ModifierKeys.Alt){NavigateBack();e.Handled=true;}
   };
-  PreviewMouseUp+=(_,e)=>{if(e.ChangedButton==MouseButton.XButton1&&settingsWindow==null&&!fullscreenPlayer){NavigateBack();e.Handled=true;}};
+  PreviewMouseUp+=(_,e)=>{if(e.ChangedButton==MouseButton.XButton1&&!fullscreenPlayer){NavigateBack();e.Handled=true;}};
   Closed+=(_,_)=>{++topSearchGeneration;++detailsAnimationGeneration;topSearchDelay.Stop();Search.BeginAnimation(WidthProperty,null);BeginAnimation(DetailsRevealWidthProperty,null);};
   UpdateTopBarState();
  }
@@ -59,14 +59,12 @@ public partial class MainWindow
   if(!topSearchExpanded&&!topSearchAnimating)Search.Width=CompactSearchWidth();
   double reserve=Math.Max(TopNavigation.ActualWidth+TopNavigation.Margin.Left,TopWindowControls.ActualWidth);
   TopNowPlaying.Width=Math.Max(0,TitleBar.ActualWidth-2*reserve-32);
-  UpdateSearchFilterIndicator();
  }
- void UpdateSearchFilterIndicator()=>SearchFilterDot.Visibility=Visible(Search.Text.Length>0&&!topSearchExpanded);
  (string Language,string View,bool Expanded,bool Filtered,bool CanGoBack,bool Panel,string? Title,string? Artist)? displayedTopBar;
  void UpdateTopBarState()
  {
   if(!topBarReady)return;
-  bool shown=InterfaceSettings.Current.ShowRightPanel,canGoBack=navigationHistory.Count>0&&settingsWindow==null;
+  bool shown=InterfaceSettings.Current.ShowRightPanel,canGoBack=navigationHistory.Count>0;
   var state=(L.Current,view,topSearchExpanded,Search.Text.Length>0,canGoBack,shown,now?.Title,now?.Artist);
   if(displayedTopBar==state)return;displayedTopBar=state;
   UpdateSearchPrompt();

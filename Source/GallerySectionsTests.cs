@@ -47,7 +47,7 @@ public static class GallerySectionsTests
    Check(albums.Items.Cast<GalleryRow<AlbumCard>>().SelectMany(r=>r.Cards).Select(c=>c.Key).Distinct().Count()==6&&VirtualizingPanel.GetIsVirtualizing(albums),"Album cards retain unique navigation targets and virtualized rows");
    albumSort.SelectedValue=AlbumSortMode.Artist;Check(Heads<AlbumCard>(albums).SequenceEqual(["A","B","C","D"]),"Artist sort on album gallery uses artist names as headings");
    albumSort.SelectedValue=AlbumSortMode.YearNewest;Check(Heads<AlbumCard>(albums).Length==0,"Year sorting remains flat");albumSort.SelectedValue=AlbumSortMode.TrackCount;Check(Heads<AlbumCard>(albums).Length==0,"Track-count sorting remains flat");
-   albumSort.SelectedValue=AlbumSortMode.Title;search.Text="Apple";Refresh(window);Check(Heads<AlbumCard>(albums).SequenceEqual(["A"])&&albums.Items.Cast<GalleryRow<AlbumCard>>().Sum(r=>r.Cards.Length)==1,"Search rebuilds sections without empty headers");search.Text="";
+   albumSort.SelectedValue=AlbumSortMode.Title;Refresh(window);var unfilteredHeads=Heads<AlbumCard>(albums).ToArray();int unfilteredCards=albums.Items.Cast<GalleryRow<AlbumCard>>().Sum(r=>r.Cards.Length);search.Text="Apple";Refresh(window);Check(Heads<AlbumCard>(albums).SequenceEqual(unfilteredHeads)&&albums.Items.Cast<GalleryRow<AlbumCard>>().Sum(r=>r.Cards.Length)==unfilteredCards&&unfilteredCards>1,"Top search leaves gallery sections unfiltered");search.Text="";
    Open("artists");Check(artistSort.IsVisible&&!albumSort.IsVisible&&Heads<ArtistCard>(artists).SequenceEqual(["A","B","C","D"]),"Artists exposes its own sorting control in the page header");
    artistSort.SelectedValue=ArtistSortMode.NameDescending;window.UpdateLayout();Check(Heads<ArtistCard>(artists).SequenceEqual(["D","C","B","A"])&&VirtualizingPanel.GetIsVirtualizing(artists),"Artist descending order updates real gallery without disabling virtualization");
    Check(Visuals(artists).OfType<TextBlock>().Any(t=>t.Text=="D"&&t.IsVisible),"The artist heading is rendered in the actual row template");
@@ -88,7 +88,7 @@ public static class GallerySectionsTests
      var appearance=links.Single(b=>AutomationProperties.GetAutomationId(b)=="SettingsNav_appearance");var layout=links.Single(b=>AutomationProperties.GetAutomationId(b)=="SettingsNav_layout");
      foreach(string theme in new[]{"oled","dark","light","warm"})
      {
-      Themes.Apply(theme);dialog.UpdateLayout();Check(links.Length==11&&links.Where(b=>b!=appearance).All(b=>BrushColor(b.Background)==Resource("NavigationSurface"))&&BrushColor(appearance.Background)==Resource("Accent"),"Settings navigation has readable backgrounds in "+theme+" ("+links.Length+" buttons)");
+      Themes.Apply(theme);dialog.UpdateLayout();Check(links.Length==12&&links.Where(b=>b!=appearance).All(b=>BrushColor(b.Background)==Resource("NavigationSurface"))&&BrushColor(appearance.Background)==Resource("Accent"),"Settings navigation has readable backgrounds in "+theme+" ("+links.Length+" buttons)");
      }
      layout.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(BrushColor(layout.Background)==Resource("Accent")&&BrushColor(appearance.Background)==Resource("NavigationSurface"),"Settings selection follows the active tab without losing inactive button backgrounds");
     }

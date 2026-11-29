@@ -44,7 +44,7 @@ public static class AlbumDiscsTests
    Check(grid.Items.OfType<Track>().Select(t=>t.Title).SequenceEqual(["First","Second","Third","Fourth","Tenth disk"])&&grid.ItemsSource is List<Track>,"The actual playback collection contains all tracks in disc order and no fake rows");
    Check(VirtualizingPanel.GetIsVirtualizingWhenGrouping(grid)&&grid.EnableRowVirtualization,"Grouped track lists retain virtualization");
    grid.SelectedItem=lib.Single(t=>t.Title=="Third");Refresh(window);Check(grid.SelectedItem is Track{Title:"Third"},"Selected track is retained when rebuilding groups");
-   search.Text="Fourth";Refresh(window);Check(Groups().SequenceEqual([2u])&&grid.Items.Count==1,"Filtering preserves disk identity without empty groups");search.Clear();
+   var allGroups=Groups().ToArray();int allRows=grid.Items.Count;search.Text="Fourth";Refresh(window);Check(Groups().SequenceEqual(allGroups)&&grid.Items.Count==allRows&&allGroups.Length>1,"Top search leaves album disc groups unfiltered");search.Clear();
    L.Apply("en");Open("album","Multi");grid.ScrollIntoView(lib.Single(t=>t.Title=="First"));window.UpdateLayout();Check(Visuals(grid).OfType<TextBlock>().Any(t=>t.Text=="Disc 1"),"English translates the disk heading");
    Open("album","Single");Check(Groups().Length==0&&grid.Items.Count==1,"Single-disc album remains flat");
    Open("tracks");Check(Groups().Length==0&&grid.Items.Count==tracks.Length,"All tracks remains flat");

@@ -265,6 +265,8 @@
   "Dosyada söz yok. İnternette arayabilirsin.": "No embedded lyrics. You can search online.",
   "İnternette bul": "Find online",
   "Yeniden ara": "Search again",
+  "Zamanlı sözleri ara": "Find synced lyrics",
+  "İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor.": "No synced lyrics found online. Showing the lyrics from the file.",
   "• Senkron": "• Synced",
   "Çalan satırı takip et": "Follow current line",
   "Söz servisleri": "Lyrics services",

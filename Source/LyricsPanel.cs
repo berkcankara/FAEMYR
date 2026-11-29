@@ -19,8 +19,10 @@ public partial class MainWindow
  {
   bool missing=lyricsDocument?.HasLyrics!=true;
   LyricsHeader.Visibility=Visible(!fullscreenPlayer);LyricsStatus.Visibility=Visible(lyricsStatusInPanel&&(!fullscreenPlayer||missing));
-  LyricsFetch.Visibility=Visible(fullscreenPlayer?missing:lyricsDocument==null||LyricsService.IsOnline(lyricsDocument));
-  LyricsFetch.Content=fullscreenPlayer&&missing?L.T("Şarkı sözlerini bul"):LyricsService.IsOnline(lyricsDocument)?L.T("Yeniden ara"):L.T("İnternette bul");
+  // Untimed lyrics from the file can still be upgraded to timed lyrics online.
+  bool untimedLocal=lyricsDocument is {Instrumental:false}&&!LyricsService.IsOnline(lyricsDocument)&&lyricTimeline.Count==0;
+  LyricsFetch.Visibility=Visible(fullscreenPlayer?missing:lyricsDocument==null||LyricsService.IsOnline(lyricsDocument)||untimedLocal);
+  LyricsFetch.Content=fullscreenPlayer&&missing?L.T("Şarkı sözlerini bul"):LyricsService.IsOnline(lyricsDocument)?L.T("Yeniden ara"):untimedLocal&&!missing?L.T("Zamanlı sözleri ara"):L.T("İnternette bul");
   LyricsFetch.HorizontalAlignment=fullscreenPlayer?HorizontalAlignment.Left:HorizontalAlignment.Stretch;
   LyricsPlain.Visibility=Visible(lyricTimeline.Count==0&&lyricsDocument!=null);
   if(lyricEmphasisFullscreen!=fullscreenPlayer)
@@ -58,7 +60,10 @@ public partial class MainWindow
   try
   {
    var doc=await lyrics.FetchAsync(track,ct);if(closed||ct.IsCancellationRequested||selection!=lyricsSelection)return;
-   if(doc==null){SetLyricsStatus(L.T("Bu kayıtla eşleşen söz bulunamadı."));return;}
+   bool localShown=lyricsDocument is {HasLyrics:true}&&!LyricsService.IsOnline(lyricsDocument);
+   if(doc==null){SetLyricsStatus(localShown?L.T("İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor."):L.T("Bu kayıtla eşleşen söz bulunamadı."));return;}
+   // Never replace the file's own lyrics with an online result that is not timed.
+   if(localShown&&!LyricsService.IsSynced(doc)){SetLyricsStatus(L.T("İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor."));return;}
    lyricsDocument=doc;RenderLyrics(doc);SetLyricsStatus(LyricsDescription(doc),false);
    try{await lyrics.SaveAsync(track,doc,ct);}
    catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){if(selection==lyricsSelection&&!closed)SetLyricsStatus(LyricsDescription(doc)+L.T(" · Çevrimdışı kaydedilemedi."));}

@@ -95,15 +95,25 @@ public sealed class LyricsService : IDisposable
  {
   return await Task.Run(async ()=>
   {
-   ct.ThrowIfCancellationRequested();var embedded=Embedded(track);if(embedded!=null)return CueLyrics(track,embedded);
-   string sidecar=Path.ChangeExtension(track.AudioPath,".lrc");
-   try{if(File.Exists(sidecar)&&new FileInfo(sidecar).Length<=262144){var doc=FromText(await File.ReadAllTextAsync(sidecar,ct),"Yerel LRC");if(doc!=null)return CueLyrics(track,doc);}}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){}
-   ct.ThrowIfCancellationRequested();
-   try{if(File.Exists(track.AudioPath)){using var file=TagLib.File.Create(track.AudioPath);var doc=FromText(file.Tag.Lyrics,"Dosyadan");if(doc!=null)return CueLyrics(track,doc);}}
-   catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or TagLib.CorruptFileException or TagLib.UnsupportedFormatException){}
-   ct.ThrowIfCancellationRequested();return await ReadCacheAsync(track,ct);
+   async Task<LyricsDocument?> FromFiles()
+   {
+    ct.ThrowIfCancellationRequested();var embedded=Embedded(track);if(embedded!=null)return CueLyrics(track,embedded);
+    string sidecar=Path.ChangeExtension(track.AudioPath,".lrc");
+    try{if(File.Exists(sidecar)&&new FileInfo(sidecar).Length<=262144){var doc=FromText(await File.ReadAllTextAsync(sidecar,ct),"Yerel LRC");if(doc!=null)return CueLyrics(track,doc);}}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){}
+    ct.ThrowIfCancellationRequested();
+    try{if(File.Exists(track.AudioPath)){using var file=TagLib.File.Create(track.AudioPath);var doc=FromText(file.Tag.Lyrics,"Dosyadan");if(doc!=null)return CueLyrics(track,doc);}}
+    catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or TagLib.CorruptFileException or TagLib.UnsupportedFormatException){}
+    return null;
+   }
+   var local=await FromFiles();ct.ThrowIfCancellationRequested();
+   if(local!=null&&(local.Instrumental||IsSynced(local)))return local;
+   // Plain file lyrics give way to timed lyrics the user found online earlier;
+   // the music file and its tags are never modified.
+   var cached=await ReadCacheAsync(track,ct);
+   return local==null||IsSynced(cached)?cached??local:local;
   },ct);
  }
+ public static bool IsSynced(LyricsDocument? doc)=>doc!=null&&Lrc.Parse(doc.Synced).Count>0;
  public static LyricsDocument? CueLyrics(Track track,LyricsDocument doc)
  {
   if(!track.IsCue)return doc;var lines=Lrc.Parse(doc.Synced);if(lines.Count==0)return null;

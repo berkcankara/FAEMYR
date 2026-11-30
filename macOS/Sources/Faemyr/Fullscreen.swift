@@ -14,6 +14,10 @@ struct FullscreenPlayer: View {
     @Local private var textOpacity = 1.0
     @Local private var textOffset = 0.0
     @Local private var coverCenter = CGPoint.zero
+    @Local private var artFrame = CGRect.zero
+    @Local private var lastPointer: CGPoint?
+    @Local private var viewHeight: CGFloat = 0
+    @Local private var lyricsFrame = CGRect.zero
     let idle = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -60,6 +64,13 @@ struct FullscreenPlayer: View {
                             .frame(width: min(showLyrics ? width * 0.43 : width - 100, 760)).padding(.top, 24)
                             .opacity(textOpacity).offset(y: textOffset)
                         }
+                        // FullscreenCentering.cs: with the player hidden, the cover is centered on the whole
+                        // screen (the block stays 24 pt inside the edges); measured before the shift.
+                        .offset(y: controlsVisible ? 0 : centerShift(artFrame, focusCenter: artFrame.minY + size / 2, height: height))
+                        .background(GeometryReader { g in
+                            let f = g.frame(in: .named("fullscreen"))
+                            Color.clear.onAppear { artFrame = f }.onChange(of: f) { artFrame = f }
+                        })
                         .frame(maxWidth: .infinity)
                         .padding(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 24))
                         if showLyrics {
@@ -78,6 +89,11 @@ struct FullscreenPlayer: View {
                             }
                             .frame(maxWidth: .infinity, maxHeight: bodyHeight)
                             .padding(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 16))
+                            .offset(y: controlsVisible ? 0 : centerShift(lyricsFrame, focusCenter: lyricsFrame.midY, height: height))
+                            .background(GeometryReader { g in
+                                let f = g.frame(in: .named("fullscreen"))
+                                Color.clear.onAppear { lyricsFrame = f }.onChange(of: f) { lyricsFrame = f }
+                            })
                             .opacity(textOpacity)
                             .transition(.opacity.combined(with: .offset(x: 40)))
                         }
@@ -91,21 +107,40 @@ struct FullscreenPlayer: View {
                 }
             }
         }
+        .background(GeometryReader { g in Color.clear.onAppear { viewHeight = g.size.height }.onChange(of: g.size.height) { viewHeight = g.size.height } })
         .coordinateSpace(name: "fullscreen")
         .ignoresSafeArea()
         .onChange(of: model.coverPath(t)) { old, _ in trackChanged(from: old) }
-        .onContinuousHover { _ in lastMove = Date(); if !controlsVisible { withAnimation(.easeOut(duration: 0.25)) { controlsVisible = true } } }
+        .onContinuousHover { phase in
+            // FullscreenControlsAutoHide.cs: events raised by layout (the pointer did not move) are ignored;
+            // real movement restores the cursor and restarts the idle countdown, and only entering the
+            // bottom player region brings the hidden player back.
+            guard case .active(let p) = phase else { return }
+            defer { lastPointer = p }
+            guard let last = lastPointer, hypot(p.x - last.x, p.y - last.y) > 2 else { return }
+            lastMove = Date()
+            let hotzone = (theme.ui.playerHeight + 40).clamped(160, 240) + 20
+            if !controlsVisible && p.y >= viewHeight - hotzone { withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.32)) { controlsVisible = true } }
+        }
         .onReceive(idle) { _ in
             // FullscreenControlsAutoHide.cs: hide after 3 s without pointer movement while playing.
-            if controlsVisible && model.isPlaying && Date().timeIntervalSince(lastMove) > 3 { withAnimation(.easeInOut(duration: 0.4)) { controlsVisible = false } }
+            if controlsVisible && model.isPlaying && Date().timeIntervalSince(lastMove) > 3 { withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.32)) { controlsVisible = false } }
             if !controlsVisible { NSCursor.setHiddenUntilMouseMoves(true) }
         }
+        .onAppear { if ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_FS_HIDDEN"] != nil { controlsVisible = false } }
         .onAppear { if let w = NSApp.keyWindow, !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) } }
         .onDisappear { if let w = NSApp.windows.first(where: { $0.styleMask.contains(.fullScreen) && $0.identifier?.rawValue != "mini" }) { w.toggleFullScreen(nil) } }
     }
 }
 
 extension FullscreenPlayer {
+    /// Offset that puts `focusCenter` on the screen's vertical center, clamped so `content` stays 24 pt
+    /// inside the top and bottom edges (FullscreenCenterOffset).
+    func centerShift(_ content: CGRect, focusCenter: CGFloat, height: CGFloat) -> CGFloat {
+        guard height > 1, content.height > 1 else { return 0 }
+        let target = height / 2 - focusCenter, minimum = 24 - content.minY, maximum = height - 24 - content.minY - content.height
+        return minimum <= maximum ? min(max(target, minimum), maximum) : (minimum + maximum) / 2
+    }
     /// Track change: the old cover fades out over 650 ms, the title block slides up and fades in with the
     /// lyrics over 480 ms (FullscreenTransitions.cs). Colors crossfade in FullscreenBackdrop.
     func trackChanged(from old: String?) {

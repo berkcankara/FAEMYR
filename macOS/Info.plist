@@ -16,6 +16,11 @@
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>CFBundleDevelopmentRegion</key><string>tr</string>
     <key>CFBundleLocalizations</key><array><string>tr</string><string>en</string></array>
+    <key>NSDocumentsFolderUsageDescription</key><string>Faemyr, Belgeler klasöründeki müzik arşivini okumak ve kapakları göstermek için erişim ister. Dosyalar değiştirilmez.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>Faemyr, İndirilenler klasöründeki müzik arşivini okumak için erişim ister. Dosyalar değiştirilmez.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Faemyr, Masaüstündeki müzik arşivini okumak için erişim ister. Dosyalar değiştirilmez.</string>
+    <key>NSRemovableVolumesUsageDescription</key><string>Faemyr, harici diskteki müzik arşivini okumak için erişim ister. Dosyalar değiştirilmez.</string>
+    <key>NSNetworkVolumesUsageDescription</key><string>Faemyr, ağ diskindeki müzik arşivini okumak için erişim ister. Dosyalar değiştirilmez.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

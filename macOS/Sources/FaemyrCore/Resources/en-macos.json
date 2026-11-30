@@ -3,5 +3,8 @@
   "Geliştirme aşamasında": "In development",
   "Faemyr Hakkında": "About Faemyr",
   "Faemyr'ın macOS sürümü hâlâ geliştirme aşamasında. Bazı özellikler eksik olabilir veya beklenmedik davranabilir.": "The macOS version of Faemyr is still in development. Some features may be missing or behave unexpectedly.",
-  "Değişiklikler ve ekolayzırı açıp kapatmak çalarken hemen duyulur; çalma yeniden başlamaz. Vazgeç önceki ayara döner.": "Changes, and turning the equalizer on or off, are heard immediately while playing; playback does not restart. Cancel returns to the previous settings."
+  "Değişiklikler ve ekolayzırı açıp kapatmak çalarken hemen duyulur; çalma yeniden başlamaz. Vazgeç önceki ayara döner.": "Changes, and turning the equalizer on or off, are heard immediately while playing; playback does not restart. Cancel returns to the previous settings.",
+  "Faemyr'ı Uygulamalar klasörüne taşı": "Move Faemyr to the Applications folder",
+  "Faemyr indirildiği yerden açıldı. macOS bu durumda verdiğin klasör izinlerini her açılışta yeniden sorabilir. Faemyr'ı kapatıp Finder'da Uygulamalar klasörüne sürükle, sonra oradan aç; izinleri bir kez vermen yeter.": "Faemyr was opened from where it was downloaded. In this case macOS may ask for folder access again on every launch. Quit Faemyr, drag it into the Applications folder in Finder and open it from there; you only need to grant access once.",
+  "Uygulamalar klasörünü aç": "Open Applications folder"
 }

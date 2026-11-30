@@ -5,6 +5,18 @@ import FaemyrCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel?
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // A downloaded app opened in place runs from a random read-only copy (App Translocation); macOS
+        // then treats each launch as a different location and may ask for folder access again.
+        guard Bundle.main.bundlePath.contains("/AppTranslocation/") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            let a = NSAlert()
+            a.messageText = tr("Faemyr'ı Uygulamalar klasörüne taşı")
+            a.informativeText = tr("Faemyr indirildiği yerden açıldı. macOS bu durumda verdiğin klasör izinlerini her açılışta yeniden sorabilir. Faemyr'ı kapatıp Finder'da Uygulamalar klasörüne sürükle, sonra oradan aç; izinleri bir kez vermen yeter.")
+            a.addButton(withTitle: tr("Uygulamalar klasörünü aç")); a.addButton(withTitle: tr("Tamam"))
+            if a.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications")) }
+        }
+    }
     func applicationWillTerminate(_ notification: Notification) { MainActor.assumeIsolated { model?.shutdown() } }
     func application(_ application: NSApplication, open urls: [URL]) {
         // Finder → Open With: add the files' folder to the library and play the first file.

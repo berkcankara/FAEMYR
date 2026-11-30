@@ -58,7 +58,17 @@ if [[ -n "${FAEMYR_AUDIO_HELPERS:-}" ]]; then
 fi
 
 xattr -cr "$APP"
-codesign --force --deep --sign "${FAEMYR_SIGN_IDENTITY:--}" "$APP"
+# A stable signing identity keeps the designated requirement (bundle id + certificate) the same across
+# builds and updates, so macOS remembers folder permissions. Ad-hoc signatures are tied to the binary's
+# hash: every build looks like a new app and the permission prompt returns.
+IDENTITY="${FAEMYR_SIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ] && security find-certificate -c "Faemyr Code Signing" >/dev/null 2>&1; then IDENTITY="Faemyr Code Signing"; fi
+if [ -z "$IDENTITY" ]; then
+  IDENTITY="-"
+  echo "Uyarı: 'Faemyr Code Signing' sertifikası bulunamadı; ad-hoc imzalanıyor. macOS izinleri her derlemede yeniden sorar." >&2
+fi
+codesign --force --deep --sign "$IDENTITY" "$APP"
+codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /İmza gereksinimi: /p'
 VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$ROOT/macOS/Info.plist")"
 ditto -c -k --norsrc --noextattr --keepParent "$APP" "$OUTPUT/Faemyr-macOS-$(uname -m)-$VERSION.zip"
 # Update the bundle in place (same folder identity) so macOS keeps one app entry instead of a new one per build.

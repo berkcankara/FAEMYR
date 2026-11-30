@@ -47,21 +47,39 @@ public partial class MainWindow
   {
    var doc=await lyrics.LocalAsync(track,ct);if(closed||ct.IsCancellationRequested||selection!=lyricsSelection)return;
    lyricsDocument=doc;RenderLyrics(doc);SetLyricsStatus(doc==null?L.T("Dosyada söz yok. İnternette arayabilirsin."):LyricsDescription(doc),doc==null);
+   if(doc==null&&ShouldAutoSearch(track))
+   {
+    // Wait briefly so skipping through several tracks searches only the one
+    // that keeps playing; changing track cancels this delay.
+    LyricsFetch.IsEnabled=true;await Task.Delay(lyricsAutoDelay,ct);
+    if(closed||ct.IsCancellationRequested||selection!=lyricsSelection||lyricsDocument!=null)return;
+    await FetchLyricsAsync(track,selection,ct,true);
+   }
   }
   catch(OperationCanceledException){}
   catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException){if(selection==lyricsSelection&&!closed)SetLyricsStatus(L.T("Yerel sözler okunamadı. İnternette arayabilirsin."));}
   finally{if(selection==lyricsSelection&&!closed)LyricsFetch.IsEnabled=true;}
  }
+ TimeSpan lyricsAutoDelay=TimeSpan.FromSeconds(1.5);
+ bool ShouldAutoSearch(Track track)=>lyricsPreferences.AutoSearch&&!AppBrand.Offline("LYRICS")&&!string.IsNullOrWhiteSpace(track.Title)&&!string.IsNullOrWhiteSpace(track.Artist)&&!lyrics.WasAutoSearched(track);
  static string LyricsDescription(LyricsDocument doc)=>doc.Source+(doc.Instrumental?L.T(" · Enstrümantal"):doc.Synced.Length>0?L.T(" · Zamanlı sözler"):L.T(" · Düz sözler"));
  async void LyricsFetch_Click(object sender,RoutedEventArgs e)
  {
-  if(now is not {} track||lyricsCts==null)return;long selection=lyricsSelection;var ct=lyricsCts.Token;
-  LyricsFetch.IsEnabled=false;SetLyricsStatus(L.T("Şarkı sözleri aranıyor…"));
+  if(now is not {} track||lyricsCts==null)return;
+  try{await FetchLyricsAsync(track,lyricsSelection,lyricsCts.Token,false);}catch(OperationCanceledException){}
+ }
+ async Task FetchLyricsAsync(Track track,long selection,CancellationToken ct,bool automatic)
+ {
+  LyricsFetch.IsEnabled=false;SetLyricsStatus(automatic?L.T("Dosyada söz yok. İnternette aranıyor…"):L.T("Şarkı sözleri aranıyor…"));
   try
   {
    var doc=await lyrics.FetchAsync(track,ct);if(closed||ct.IsCancellationRequested||selection!=lyricsSelection)return;
+   // The provider answered (found or not found), automatically or by the
+   // button: never search this track automatically again. Network errors
+   // leave it eligible for a later play.
+   lyrics.MarkAutoSearched(track);
    bool localShown=lyricsDocument is {HasLyrics:true}&&!LyricsService.IsOnline(lyricsDocument);
-   if(doc==null){SetLyricsStatus(localShown?L.T("İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor."):L.T("Bu kayıtla eşleşen söz bulunamadı."));return;}
+   if(doc==null){SetLyricsStatus(localShown?L.T("İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor."):automatic?L.T("Dosyada söz yok; internette de eşleşen söz bulunamadı."):L.T("Bu kayıtla eşleşen söz bulunamadı."));return;}
    // Never replace the file's own lyrics with an online result that is not timed.
    if(localShown&&!LyricsService.IsSynced(doc)){SetLyricsStatus(L.T("İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor."));return;}
    lyricsDocument=doc;RenderLyrics(doc);SetLyricsStatus(LyricsDescription(doc),false);

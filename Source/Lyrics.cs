@@ -113,6 +113,11 @@ public sealed class LyricsService : IDisposable
    return local==null||IsSynced(cached)?cached??local:local;
   },ct);
  }
+ // A marker per track records that the one automatic search already ran, so a
+ // track without published lyrics is not searched again on every play.
+ string AutoMarker(Track t)=>Path.Combine(directory,Key(t)+".searched");
+ public bool WasAutoSearched(Track t){try{return File.Exists(AutoMarker(t));}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return false;}}
+ public void MarkAutoSearched(Track t){try{Directory.CreateDirectory(directory);File.WriteAllText(AutoMarker(t),"");}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){}}
  public static bool IsSynced(LyricsDocument? doc)=>doc!=null&&Lrc.Parse(doc.Synced).Count>0;
  public static LyricsDocument? CueLyrics(Track track,LyricsDocument doc)
  {

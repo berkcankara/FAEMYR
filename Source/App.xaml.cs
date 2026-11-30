@@ -10,10 +10,14 @@ public partial class App : Application
   // process/session always belongs to the renamed executable.
   if(AppBrand.ForwardLegacyLaunch(e.Args)){Shutdown(0);return;}
   L.Load();
+  // Test and benchmark runs never contact lyric services on their own; a test
+  // that exercises automatic search clears this flag and injects a mock.
+  if(e.Args.Length>0&&(e.Args[0].EndsWith("-test")||e.Args[0]=="--startup-benchmark")&&Environment.GetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE")==null)Environment.SetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE","1");
   if(e.Args.Contains("--register-windows-app-only")){var result=DesktopApplicationRegistration.RegisterCurrent();Shutdown(result.Registered?0:1);return;}
   if(e.Args.Length>=2&&e.Args[0]=="--album-discs-test"){try{await AlbumDiscsTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"album-discs-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--gallery-sections-test"){try{await GallerySectionsTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"gallery-sections-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--page-backdrop-test"){try{await PageBackdropTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"page-backdrop-error.txt"),ex.ToString());Shutdown(1);}return;}
+  if(e.Args.Length>=2&&e.Args[0]=="--lyrics-auto-live-check"){try{await FullscreenLyricsTests.AutoLiveCheck(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"lyrics-auto-live-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--fullscreen-lyrics-test"){try{await FullscreenLyricsTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"fullscreen-lyrics-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--maximized-header-test"){try{await MaximizedHeaderTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"maximized-header-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--top-bar-test"){try{await TopBarTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"top-bar-error.txt"),ex.ToString());Shutdown(1);}return;}

@@ -52,6 +52,9 @@ public static class LyricsTests
   var timedTrack=new Track{Path=Path.Combine(root,"timed-only.flac"),Title="Timed",Artist="Ada",Seconds=60,Fields=[new("Vorbis / SYNCED_LYRICS","[00:01] Dosya zamanlı")]};
   await service.SaveAsync(timedTrack,new LyricsDocument{Source="LRCLIB",RemoteId=41,Plain="Online",Synced="[00:01] Online"});
   check((await service.LocalAsync(timedTrack,default)) is {Source:"Dosyadan"},"Timed file lyrics always take precedence over cached online lyrics");
+  check(!service.WasAutoSearched(plainTrack),"A track starts out eligible for one automatic lyrics search");
+  service.MarkAutoSearched(plainTrack);using(var restarted=new LyricsService(Path.Combine(root,"cache")))check(restarted.WasAutoSearched(plainTrack),"The automatic-search marker persists across restarts");
+  var retagged=plainTrack.Copy();retagged.Title="Plain (retagged)";check(!service.WasAutoSearched(retagged),"Changing a track's tags makes it eligible for a new automatic search");
   int call=0;var fallbackMock=new Handler((_,_)=>Task.FromResult(++call==1?Response(new{},HttpStatusCode.NotFound):Response(new[]{wrongArtist,wrongVersion,record})));
   using var fallback=new LyricsService(Path.Combine(root,"fallback"),fallbackMock);var fallbackDoc=await fallback.FetchAsync(track,default);
   check(fallbackDoc?.RemoteId==37&&fallbackMock.Requests[1].AbsolutePath=="/api/search","Exact lookup miss falls back to a conservative artist/title/duration search");

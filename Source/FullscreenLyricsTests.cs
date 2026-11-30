@@ -19,12 +19,40 @@ public static class FullscreenLyricsTests
   public int Requests;
   public TaskCompletionSource<HttpResponseMessage>? Pending;
   public string Response="";
+  public Func<HttpRequestMessage,HttpResponseMessage>? Reply;
   protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
   {
    Requests++;
    if(Pending!=null)return await Pending.Task.WaitAsync(ct);
+   if(Reply!=null)return Reply(request);
    return new(HttpStatusCode.OK){Content=new StringContent(Response,Encoding.UTF8,"application/json")};
   }
+ }
+ // Live check against the real lyric services: a synthetic, publicly known
+ // recording is restored as the current track in a normal window, which must
+ // trigger exactly one automatic search. Only title, artist, album and
+ // duration of this fixture are sent; no audio is decoded or played.
+ public static async Task AutoLiveCheck(string directory)
+ {
+  Directory.CreateDirectory(directory);Application.Current.ShutdownMode=ShutdownMode.OnExplicitShutdown;Themes.Load();
+  Environment.SetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE",null);Environment.SetEnvironmentVariable("LYRA_LYRICS_OFFLINE",null);
+  string path=Path.Combine(directory,"Numb.flac");File.WriteAllText(path,"Metadata fixture; never decoded or played.");
+  var track=new Track{Path=path,Title="Numb",Artist="Linkin Park",AlbumArtist="Linkin Park",Album="Meteora",Seconds=187,SampleRate=44100,Bits=16,Channels=2,Codec="flac"};
+  using(var store=new LibraryStore())store.Save(track);
+  PlayerJson.Write(Path.Combine(Paths.Data,"player-settings.json"),new PlayerPreferences{AutoPlayOnStartup=false});
+  PlayerJson.Write(Path.Combine(Paths.Data,"session.json"),new PlayerSession{Queue=[path],QueueIndex=0,TrackPath=path,View="tracks"});
+  var window=new MainWindow{Opacity=0,ShowActivated=false,ShowInTaskbar=false};var clock=System.Diagnostics.Stopwatch.StartNew();
+  try
+  {
+   window.Show();var status=Field<TextBlock>(window,"LyricsStatus");
+   for(int i=0;i<300&&Field<LyricsDocument>(window,"lyricsDocument")==null&&!status.Text.Contains("bulunamadı")&&!status.Text.Contains("ulaşılamıyor");i++)await Task.Delay(100);
+   var doc=Field<LyricsDocument>(window,"lyricsDocument");var service=Field<LyricsService>(window,"lyrics");var audio=Field<AudioEngine>(window,"audio");
+   var result=new{Found=doc!=null,Source=doc?.Source,TimedLines=Lrc.Parse(doc?.Synced).Count,ShownLines=Field<List<TextBlock>>(window,"lyricBlocks").Count,Status=status.Text,Seconds=Math.Round(clock.Elapsed.TotalSeconds,1),
+    SearchedOnce=service.WasAutoSearched(track),CachedOffline=await service.ReadCacheAsync(track)!=null,Requests=service.LastAttempts.Select(a=>$"{a.Provider} {a.Status} {a.Result}").ToList(),AudioStarted=audio.DeviceStarted||audio.OutputStartCount>0};
+   File.WriteAllText(Path.Combine(directory,"lyrics-auto-live-results.json"),JsonSerializer.Serialize(result,new JsonSerializerOptions{WriteIndented=true}));
+   if(!result.Found||!result.SearchedOnce||!result.CachedOffline||result.AudioStarted)throw new Exception("Automatic lyrics search did not complete against the live service.");
+  }
+  finally{window.Close();}
  }
  public static async Task Run(string directory)
  {
@@ -90,6 +118,38 @@ public static class FullscreenLyricsTests
    Check(Field<List<TextBlock>>(window,"lyricBlocks").First().Text=="Online timed line"&&!plain.IsVisible&&Equals(fetch.Content,"Yeniden ara"),"Timed online lyrics replace untimed file lyrics immediately");
    await Select(tracks[1]);await Select(tracks[3]);
    Check(Field<LyricsDocument>(window,"lyricsDocument")?.RemoteId==101&&Field<List<TextBlock>>(window,"lyricBlocks").Count==2,"Timed lyrics found online are reused over the file's untimed lyrics on the next visit");
+   // Automatic search: test modes start with lyric services offline, so enable
+   // it here against the mock handler only.
+   Environment.SetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE",null);Environment.SetEnvironmentVariable("LYRA_LYRICS_OFFLINE",null);
+   Set(window,"lyricsAutoDelay",TimeSpan.FromMilliseconds(50));
+   var status=Field<TextBlock>(window,"LyricsStatus");var service=Field<LyricsService>(window,"lyrics");
+   HttpResponseMessage Json(string body,HttpStatusCode code=HttpStatusCode.OK)=>new(code){Content=new StringContent(body,Encoding.UTF8,"application/json")};
+   Track Variant(string title){var t=tracks[2].Copy();t.Title=title;return t;}
+   var autoFound=Variant("Auto found");
+   handler.Reply=_=>Json(JsonSerializer.Serialize(new LyricsRecord{Id=200,TrackName=autoFound.Title,ArtistName=autoFound.Artist,AlbumName=autoFound.Album,Duration=180,PlainLyrics="Auto line",SyncedLyrics="[00:01] Auto line\n[00:02] Auto second"}));
+   int start=handler.Requests;await Select(autoFound);await Wait(()=>Field<LyricsDocument>(window,"lyricsDocument")?.RemoteId==200);window.UpdateLayout();
+   Check(handler.Requests-start==1&&Field<List<TextBlock>>(window,"lyricBlocks").First().Text=="Auto line"&&service.WasAutoSearched(autoFound),"A track without lyrics is searched online automatically when it starts playing");
+   await Select(tracks[1]);int afterFound=handler.Requests;await Select(autoFound);await Task.Delay(300);
+   Check(handler.Requests==afterFound&&Field<LyricsDocument>(window,"lyricsDocument")?.RemoteId==200,"Automatically found lyrics are reused from the offline cache without another request");
+   var autoMissing=Variant("Auto missing");
+   handler.Reply=request=>request.RequestUri!.Host=="lrclib.net"&&request.RequestUri.AbsolutePath=="/api/search"?Json("[]"):Json("{}",HttpStatusCode.NotFound);
+   start=handler.Requests;await Select(autoMissing);await Wait(()=>status.Text=="Dosyada söz yok; internette de eşleşen söz bulunamadı."&&fetch.IsEnabled);window.UpdateLayout();int afterMissing=handler.Requests;
+   Check(afterMissing-start==3&&fetch.IsVisible&&service.WasAutoSearched(autoMissing),"A track with no published lyrics shows the result and keeps the manual search button");
+   await Select(tracks[1]);await Select(autoMissing);await Task.Delay(300);
+   Check(handler.Requests==afterMissing&&status.Text=="Dosyada söz yok. İnternette arayabilirsin.","A track already searched once is not searched automatically again");
+   Set(window,"lyricsAutoDelay",TimeSpan.FromMilliseconds(400));var skipped=Variant("Auto skipped");start=handler.Requests;
+   Set(window,"now",skipped);Call(window,"ShowTrackDetails",skipped);await Task.Delay(100);Set(window,"now",tracks[1]);Call(window,"ShowTrackDetails",tracks[1]);await Task.Delay(700);
+   Check(handler.Requests==start&&!service.WasAutoSearched(skipped),"Skipping past a track within the short delay sends no request for it");
+   Set(window,"lyricsAutoDelay",TimeSpan.FromMilliseconds(50));Field<LyricsPreferences>(window,"lyricsPreferences").AutoSearch=false;var disabled=Variant("Auto disabled");start=handler.Requests;
+   await Select(disabled);await Task.Delay(300);Check(handler.Requests==start&&!service.WasAutoSearched(disabled),"Turning automatic search off stops all automatic requests");
+   Field<LyricsPreferences>(window,"lyricsPreferences").AutoSearch=true;
+   Environment.SetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE","1");var offlineFlag=Variant("Auto offline flag");start=handler.Requests;
+   await Select(offlineFlag);await Task.Delay(300);Check(handler.Requests==start,"The offline flag stops automatic lyric requests");Environment.SetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE",null);
+   // Run last: 5xx responses put both providers in a cooldown.
+   var unreachable=Variant("Auto unreachable");handler.Reply=_=>Json("{}",HttpStatusCode.BadGateway);start=handler.Requests;
+   await Select(unreachable);await Wait(()=>handler.Requests>=start+2&&fetch.IsEnabled&&status.Text!="Dosyada söz yok. İnternette aranıyor…");
+   Check(!service.WasAutoSearched(unreachable)&&fetch.IsVisible,"A network failure leaves the track eligible for automatic search on a later play");
+   Environment.SetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE","1");
    var audio=Field<AudioEngine>(window,"audio");Check(!audio.DeviceStarted&&audio.OutputStartCount==0,"All lyric transitions and searches are verified without opening any audio output");
   }
   finally{window?.Close();File.WriteAllText(Path.Combine(directory,"fullscreen-lyrics-results.json"),JsonSerializer.Serialize(checks,new JsonSerializerOptions{WriteIndented=true}));}

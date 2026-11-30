@@ -1,10 +1,14 @@
-param(
+﻿param(
  [Parameter(Mandatory=$true)][string]$CompilerPath,
  [string]$AppDirectory=(Join-Path (Split-Path $PSScriptRoot) 'App'),
  [string]$OutputDirectory=(Join-Path (Split-Path $PSScriptRoot) '.artifacts'),
  [switch]$TestBuild
 )
 $ErrorActionPreference='Stop'
+# Works in Windows PowerShell 5.1 and PowerShell 7: .NET Framework has no
+# Path.GetRelativePath, and the ZIP types must be loaded explicitly there.
+Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
+function Get-RelativePath([string]$Root,[string]$Path){$base=$Root.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar;if(-not $Path.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)){throw ('Path is outside '+$Root+': '+$Path)};$Path.Substring($base.Length)}
 $repoRoot=Split-Path $PSScriptRoot
 $project=[xml](Get-Content -LiteralPath (Join-Path $repoRoot 'Source/Faemyr.csproj') -Raw)
 $version=[string]$project.Project.PropertyGroup.Version
@@ -17,7 +21,7 @@ $payload=Join-Path $outputRoot ('payload-'+$version)
 if(Test-Path -LiteralPath $payload){throw 'Payload directory already exists; choose a new output directory.'}
 [void](New-Item -ItemType Directory -Path $payload)
 foreach($file in (Get-ChildItem -LiteralPath $appRoot -Recurse -File)){
- $relative=[IO.Path]::GetRelativePath($appRoot,$file.FullName)
+ $relative=Get-RelativePath $appRoot $file.FullName
  if($relative-match '(?i)^Lyra\.(exe|dll|deps\.json|runtimeconfig\.json|pdb)$'){continue}
  if($relative-match '(?i)(^|[\\/])(data|cache|artist-photos|waveforms|lyrics)([\\/]|$)|\.(pdb|log|tmp|db|db-wal|db-shm)$'){continue}
  $target=Join-Path $payload $relative
@@ -60,7 +64,7 @@ Third-party licenses and source references are in licenses and THIRD-PARTY-NOTIC
 "@
 [IO.File]::WriteAllText((Join-Path $payload 'readme.txt'),$readme,[Text.UTF8Encoding]::new($false))
 $files=@(Get-ChildItem -LiteralPath $payload -Recurse -File)
-if($files | Where-Object { [IO.Path]::GetRelativePath($payload,$_.FullName)-match '(?i)(^|[\\/])(data|Source|bin|obj)([\\/]|$)|\.(pdb|db|db-wal|db-shm)$' }){throw 'Forbidden private or development files in payload.'}
+if($files | Where-Object { (Get-RelativePath $payload $_.FullName)-match '(?i)(^|[\\/])(data|Source|bin|obj)([\\/]|$)|\.(pdb|db|db-wal|db-shm)$' }){throw 'Forbidden private or development files in payload.'}
 $compileArgs=@("/DAppVersion=$version","/DPayloadDir=$payload","/DReleaseDir=$outputRoot")
 if($TestBuild){$compileArgs+='/DTestBuild'}
 & $CompilerPath @compileArgs (Join-Path $PSScriptRoot 'Faemyr.iss')
@@ -69,7 +73,7 @@ if(-not $TestBuild){
  $zip=Join-Path $outputRoot ('Faemyr-'+$version+'-Windows-x64-Portable.zip')
  if(Test-Path -LiteralPath $zip){throw 'Portable archive already exists.'}
  $archive=[IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Create)
- try{foreach($file in $files){$relative=[IO.Path]::GetRelativePath($payload,$file.FullName).Replace('\','/');[void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,('Faemyr/'+$relative),[IO.Compression.CompressionLevel]::Optimal)}}finally{$archive.Dispose()}
+ try{foreach($file in $files){$relative=(Get-RelativePath $payload $file.FullName).Replace('\','/');[void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,('Faemyr/'+$relative),[IO.Compression.CompressionLevel]::Optimal)}}finally{$archive.Dispose()}
  $assets=@(Get-ChildItem -LiteralPath $outputRoot -File | Where-Object {$_.Name-match '\.(exe|zip)$'})
  $hashes=$assets | ForEach-Object {(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_.Name}
  [IO.File]::WriteAllLines((Join-Path $outputRoot 'SHA256SUMS.txt'),[string[]]$hashes,[Text.UTF8Encoding]::new($false))

@@ -53,6 +53,8 @@ public final class Track: Codable, Identifiable, Hashable, @unchecked Sendable {
     // Runtime state (JsonIgnore on Windows).
     public var isFavorite = false
     public var rating = 0
+    /// ProbeJson is still in library.db but was not loaded into memory.
+    public var probeDeferred = false
 
     public init() {}
 
@@ -111,7 +113,7 @@ public final class Track: Codable, Identifiable, Hashable, @unchecked Sendable {
     public func copy() -> Track {
         let data = (try? PlayerJson.encoder.encode(self)) ?? Data()
         let t = (try? PlayerJson.decoder.decode(Track.self, from: data)) ?? Track()
-        t.isFavorite = isFavorite; t.rating = rating
+        t.isFavorite = isFavorite; t.rating = rating; t.probeDeferred = probeDeferred
         return t
     }
 
@@ -126,7 +128,8 @@ public final class Track: Codable, Identifiable, Hashable, @unchecked Sendable {
     public var albumKey: String { albumArtist + "\u{1f}" + album + (albumEditionKey.isEmpty ? "" : "\u{1f}" + albumEditionKey) }
     public var bitRateLabel: String { bitRate > 0 ? "\(numberText(Int((Double(bitRate) / 1000).rounded()))) kbps" : "—" }
     public var bitRateHint: String {
-        tr("Ortalama bitrate · ") + tr(bitRateSource) + (isCue ? tr(" · CUE kaynak dosyasının ortalaması") : "") + (audioPath.pathExtLower == "wv" ? tr(" · .wvc düzeltme dosyası hariç") : "")
+        // BitRateSource is stored in Turkish in the library; translate it only for display.
+        tr("Ortalama bitrate") + (bitRateSource.isEmpty ? "" : " · " + tr(bitRateSource)) + (isCue ? " · " + tr("CUE kaynak dosyasının ortalaması") : "") + (audioPath.pathExtLower == "wv" ? " · " + tr(".wvc düzeltme dosyası hariç") : "")
     }
     public var wavPackMode: String {
         guard !wavPackInfo.isEmpty else { return "" }

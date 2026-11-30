@@ -51,6 +51,61 @@ public final class ScopeBuffer: @unchecked Sendable {
     }
 }
 
+/// Applies the equalizer on the render thread, in double precision, as the last stage before the device
+/// (EqualizerSource). The main thread publishes a new design under a heap lock; the render thread only
+/// try-locks to pick it up, so it never waits. Profile changes crossfade over 20 ms so edits do not click.
+public final class EqualizerProcessor: @unchecked Sendable {
+    private let lock: UnsafeMutablePointer<os_unfair_lock>
+    private var pending: EqualizerDesign?
+    private var pendingGeneration = 0
+    // Render-thread state.
+    private var seenGeneration = 0
+    private var design: EqualizerDesign?
+    private var chain: EqualizerChain?
+    private var fading: EqualizerChain?
+    private var fadeLeft = 0, fadeTotal = 1, channels = 2
+    public private(set) var clippedSamples = 0
+    init() { lock = .allocate(capacity: 1); lock.initialize(to: os_unfair_lock()) }
+    deinit { lock.deinitialize(count: 1); lock.deallocate() }
+
+    /// Main thread: nil (or a profile that changes nothing) removes the equalizer from the path.
+    func publish(_ next: EqualizerDesign?) {
+        os_unfair_lock_lock(lock); pending = next; pendingGeneration &+= 1; os_unfair_lock_unlock(lock)
+    }
+    func process(_ abl: UnsafeMutableAudioBufferListPointer, frames: Int) {
+        if os_unfair_lock_trylock(lock) {
+            if pendingGeneration != seenGeneration {
+                seenGeneration = pendingGeneration
+                let next = pending, count = abl.count >= 2 ? abl.count : Int(abl.first?.mNumberChannels ?? 2)
+                if let next, next.profile.changesSamples {
+                    let replacement = EqualizerChain(next, channels: count, from: chain?.state)
+                    if chain != nil { fading = chain; fadeTotal = max(1, next.sampleRate / 50); fadeLeft = fadeTotal }
+                    chain = replacement; design = next; channels = count
+                } else { chain = nil; fading = nil; design = nil }
+            }
+            os_unfair_lock_unlock(lock)
+        }
+        guard let chain, frames > 0 else { return }
+        let planar = abl.count >= 2
+        for frame in 0..<frames {
+            let mix = fading != nil ? 1 - Double(fadeLeft) / Double(fadeTotal) : 0
+            for ch in 0..<channels {
+                let ptr: UnsafeMutablePointer<Float>?, index: Int
+                if planar { guard ch < abl.count else { continue }; ptr = abl[ch].mData?.assumingMemoryBound(to: Float.self); index = frame }
+                else { ptr = abl[0].mData?.assumingMemoryBound(to: Float.self); index = frame * channels + ch }
+                guard let ptr else { continue }
+                var x = Double(ptr[index]); if !x.isFinite { x = 0 }
+                var y = chain.process(x, ch)
+                if let f = fading { let old = f.process(x, ch); y = old + (y - old) * mix }
+                if y > 1 { y = 1; clippedSamples &+= 1 } else if y < -1 { y = -1; clippedSamples &+= 1 }
+                ptr[index] = Float(y)
+            }
+            if fading != nil { fadeLeft -= 1; if fadeLeft <= 0 { fading = nil } }
+        }
+        chain.flush(); fading?.flush()
+    }
+}
+
 public final class AudioEngine: @unchecked Sendable {
     struct Segment {
         let track: Track
@@ -90,6 +145,11 @@ public final class AudioEngine: @unchecked Sendable {
     private var preferences = AudioPreferences()
     private var deviceUID: String?
     public private(set) var lastFailurePosition: Double = 0
+    let equalizer = EqualizerProcessor()
+    /// The profile the user chose; applied live to the running output.
+    public private(set) var equalizerProfile = EqualizerProfile.off
+    public private(set) var equalizerDesign: EqualizerDesign?
+    private var lastSignal: (Track, AVAudioFile, GainDecision)?
 
     public init() {
         engine.attach(player); engine.attach(gainUnit)
@@ -285,6 +345,7 @@ public final class AudioEngine: @unchecked Sendable {
             let abl = UnsafeMutableAudioBufferListPointer(data)
             guard abl.count > 0, let l = abl[0].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let n = Int(frames)
+            me.equalizer.process(abl, frames: n)
             if abl.count >= 2, let r = abl[1].mData?.assumingMemoryBound(to: Float.self) {
                 me.scope.push(l, r, n, rate: me.outputRate)
             } else if abl[0].mNumberChannels >= 2 {
@@ -300,13 +361,30 @@ public final class AudioEngine: @unchecked Sendable {
     }
     /// Written on the main thread whenever the engine (re)starts; the render callback only reads this Double.
     private var outputRate: Double = 48000
-    private func refreshOutputRate() { let r = engine.outputNode.outputFormat(forBus: 0).sampleRate; if r > 0 { outputRate = r } }
+    private func refreshOutputRate() {
+        let r = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        if r > 0 && r != outputRate { outputRate = r; publishEqualizer() } else if r > 0 { outputRate = r }
+    }
+    /// Band edits are heard within the next device buffer; no restart is needed on macOS.
+    public func applyEqualizer(_ profile: EqualizerProfile) {
+        equalizerProfile = profile; publishEqualizer()
+        if let (t, f, g) = lastSignal { updateSignal(t, file: f, gain: g) }
+    }
+    private func publishEqualizer() {
+        let design = equalizerProfile.changesSamples ? EqualizerDesign.create(equalizerProfile, Int(outputRate)) : nil
+        equalizerDesign = design; equalizer.publish(design)
+    }
 
     private func configurationChanged() {
         // Device unplugged or format changed underneath us: rebuild at the same position.
         guard let track = currentTrack else { return }
         let pos = position, playing = isPlaying
-        connectedFormat = nil; currentDevice = 0
+        // Rebuild the graph on the same device. Resetting currentDevice here made configure() restore the
+        // device's previous rate and then switch it again, which posted another change: an endless loop
+        // whenever the device started at a different rate (e.g. 96 kHz speakers, 44.1 kHz track).
+        let device = AudioDevices.device(uid: deviceUID)
+        if device != currentDevice { currentDevice = 0 }
+        connectedFormat = nil
         do { try play(track, start: pos, paused: !playing, preferences: preferences, deviceUID: deviceUID) }
         catch { lastFailurePosition = pos; signal = "Ses çıkışı durdu: " + error.localizedDescription; onFailed?(signal) }
     }
@@ -317,6 +395,11 @@ public final class AudioEngine: @unchecked Sendable {
         var text = "Kaynak: \(bits) / \(trimmedNumber(Double(t.sampleRate) / 1000, 3)) kHz / \(t.channels) kanal → \(devName)\n" + transport + "\n" + gain.description
         if decodedWithFFmpeg.contains(t.audioPath) { text += "\nAkış decoder: FFmpeg → Float32 PCM" }
         if !t.wavPackMode.isEmpty { text += "\nWavPack: " + t.wavPackMode }
+        if let d = equalizerDesign {
+            let pre = String(format: "%+.1f", locale: Locale(identifier: "en_US_POSIX"), d.effectivePreampDb).replacingOccurrences(of: "+0.0", with: "0.0").replacingOccurrences(of: "-0.0", with: "0.0")
+            text += "\nEkolayzır açık · \(d.filters.count) bant · ön kazanç \(pre) dB · bit-perfect değil"
+        }
+        lastSignal = (t, file, gain)
         signal = text
     }
 

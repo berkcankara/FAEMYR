@@ -6,13 +6,13 @@ import FaemyrCore
     static let shared = SettingsController()
     var window: NSWindow?
     weak var model: AppModel?
-    var snapshot: (String, AppearancePreferences, InterfacePreferences, PanelPreferences, AudioPreferences, LyricsPreferences, ArtistPhotoPreferences, VisualizerMode, PlayerPreferences)?
+    var snapshot: (String, AppearancePreferences, InterfacePreferences, PanelPreferences, AudioPreferences, LyricsPreferences, ArtistPhotoPreferences, VisualizerMode, PlayerPreferences, EqualizerPreferences)?
     var committed = false
 
     func open(_ model: AppModel) {
         self.model = model
         if let w = window { w.makeKeyAndOrderFront(nil); return }
-        snapshot = (model.themeId, model.appearance, model.ui, model.panel, model.audioPrefs, model.lyricsPrefs, model.photoPrefs, model.visualizerMode, model.playerPrefs)
+        snapshot = (model.themeId, model.appearance, model.ui, model.panel, model.audioPrefs, model.lyricsPrefs, model.photoPrefs, model.visualizerMode, model.playerPrefs, model.equalizerPrefs)
         committed = false
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 850), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = tr("Faemyr — Ayarlar"); w.titlebarAppearsTransparent = true; w.minSize = NSSize(width: 800, height: 650)
@@ -26,6 +26,7 @@ import FaemyrCore
         if save {
             model.ui.validate(); model.ui.save(); model.appearance.save(); Themes.saveThemeId(model.themeId); model.panel.save(); model.audioPrefs.save()
             model.lyricsPrefs.save(); model.photoPrefs.save(); model.playerPrefs.save()
+            try? model.equalizerPrefs.save(); model.applyEqualizerLive(model.equalizerPrefs.profile)
             var v = VisualizerPreferences(); v.mode = model.visualizerMode; v.save()
             committed = true
         }
@@ -34,6 +35,7 @@ import FaemyrCore
     func windowWillClose(_ notification: Notification) {
         if !committed, let s = snapshot, let model {
             model.themeId = s.0; model.appearance = s.1; model.ui = s.2; model.panel = s.3; model.audioPrefs = s.4; model.lyricsPrefs = s.5; model.photoPrefs = s.6; model.visualizerMode = s.7; model.playerPrefs = s.8
+            model.equalizerPrefs = s.9; model.applyEqualizerLive(s.9.profile)
             model.applyAppearance()
         }
         model?.showSettings = false
@@ -45,7 +47,7 @@ import FaemyrCore
 struct SettingsView: View {
     @Environment(AppModel.self) var model
     let close: (Bool) -> Void
-    let sections = [("colors", "Renkler"), ("layout", "Düzen"), ("typography", "Yazı ve kartlar"), ("player", "Oynatıcı"), ("desktop", "Masaüstü oynatıcı"), ("artistPhotos", "Sanatçı görselleri"), ("panel", "Sağ panel"), ("lyrics", "Şarkı sözleri"), ("audio", "Ses"), ("library", "Müzik arşivi")]
+    let sections = [("colors", "Renkler"), ("layout", "Düzen"), ("typography", "Yazı ve kartlar"), ("player", "Oynatıcı"), ("desktop", "Masaüstü oynatıcı"), ("artistPhotos", "Sanatçı görselleri"), ("panel", "Sağ panel"), ("lyrics", "Şarkı sözleri"), ("audio", "Ses"), ("equalizer", "Ekolayzır"), ("library", "Müzik arşivi")]
     var body: some View {
         @Bindable var model = model
         let theme = model.theme
@@ -73,6 +75,7 @@ struct SettingsView: View {
                         case "panel": PanelSettings()
                         case "lyrics": LyricsSettings()
                         case "audio": AudioSettings()
+                        case "equalizer": EqualizerSettings()
                         case "library": LibrarySettings()
                         default: ColorSettings()
                         }
@@ -390,11 +393,13 @@ struct LyricsSettings: View {
             SettingsHeading(title: tr("Şarkı sözleri"))
             FSwitch(title: tr("Çalan satırı takip et"), isOn: $model.lyricsPrefs.followCurrentLine)
             Text(tr("Zamanlı sözlerde çalan satıra yumuşakça kaydırır. Kapalıyken çalan satır vurgulanır; sözleri kendin kaydırabilirsin. Bu tercih sonraki açılışta da hatırlanır.")).font(.system(size: 12)).foregroundStyle(model.theme.muted)
+            FSwitch(title: tr("Sözü olmayan parçalar için internette bir kez otomatik ara"), isOn: $model.lyricsPrefs.autoSearch).padding(.top, 6)
+            Text(tr("Dosyada ve önbellekte söz bulunmayan bir parça çalmaya başladığında sözleri bir kez arar. Bulunamazsa o parça için yeniden otomatik aranmaz; İnternette bul düğmesiyle istediğin zaman yeniden arayabilirsin.")).font(.system(size: 12)).foregroundStyle(model.theme.muted)
             Text(tr("Geçerli parçanın söz bilgisi")).font(.system(size: 19, weight: .semibold)).padding(.top, 20)
             Text(model.now.map { $0.title + " · " + $0.artist } ?? tr("Henüz çalan parça yok.")).font(.system(size: 14))
             Text(model.lyricsStatus).foregroundStyle(model.theme.muted)
             Text(tr("Söz servisleri")).font(.system(size: 19, weight: .semibold)).padding(.top, 20)
-            Text(tr("İnternette bul / Yeniden ara düğmesi parça bilgilerini LRCLIB’e, gerekirse sanatçı ve parça adını lyrics.ovh’ye gönderir. Müzik dosyası gönderilmez. Bulunan sözler çevrimdışı kullanım için yerel olarak saklanır."))
+            Text(tr("İnternette bul / Yeniden ara düğmesi parça bilgilerini LRCLIB’e, gerekirse sanatçı ve parça adını lyrics.ovh’ye gönderir. Müzik dosyası gönderilmez. Bulunan sözler çevrimdışı kullanım için yerel olarak saklanır.") + (model.lyricsPrefs.autoSearch ? tr(" Otomatik arama açıkken sözü olmayan bir parça çalındığında aynı bilgiler bir kez kendiliğinden gönderilir.") : ""))
                 .font(.system(size: 12)).foregroundStyle(model.theme.muted).lineSpacing(5)
         }
     }
@@ -452,6 +457,179 @@ struct LibrarySettings: View {
                     .font(.system(size: 12)).foregroundStyle(theme.muted).padding(.top, 8)
             }
             Button(tr("Veri klasörünü Finder’da göster")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: Paths.data)]) }.buttonStyle(FButtonStyle()).padding(.top, 8)
+        }
+    }
+}
+
+// MARK: - Equalizer (EqualizerSettings.cs)
+
+struct EqualizerSettings: View {
+    struct Row: Identifiable { let id = UUID(); var on: Bool; var type: EqualizerBandType; var frequency: String; var gain: String; var q: String }
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    @Local private var rows: [Row] = []
+    @Local private var preamp = "0"
+    @Local private var presetName = ""
+    @Local private var selectedPreset = ""
+    @Local private var validation = ""
+    @Local private var loaded = false
+    @Local private var pending: DispatchWorkItem?
+    @Local private var curve: EqualizerDesign?
+
+    static func number(_ v: Double) -> String { trimmedNumber(v, 2) }
+    static func parse(_ text: String) -> Double? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        let f = NumberFormatter(); f.locale = L.locale; f.numberStyle = .decimal
+        if let n = f.number(from: t)?.doubleValue, n.isFinite { return n }
+        if let n = Double(t), n.isFinite { return n }
+        return nil
+    }
+    var flat: String { tr("Düz") }
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsHeading(title: tr("Parametrik ekolayzır"))
+            FSwitch(title: tr("Ekolayzırı etkinleştir"), isOn: Binding(get: { model.equalizerPrefs.enabled }, set: { model.equalizerPrefs.enabled = $0; changed() }))
+            note(tr("Ekolayzır ses örneklerini değiştirir; açıkken çıkış bit-perfect değildir. Kapalıyken ya da tüm bantlar düzken ses hiç işlenmez. Kırpılmayı önlemek için ön kazanç gerektiği kadar otomatik düşürülür; sıkıştırma veya limiter uygulanmaz. DSD/DoP çıkışında uygulanmaz."))
+            note(tr("Değişiklikler ve ekolayzırı açıp kapatmak çalarken hemen duyulur; çalma yeniden başlamaz. Vazgeç önceki ayara döner."))
+            heading(tr("Ön ayar"))
+            HStack(spacing: 8) {
+                FPicker(items: [flat] + model.equalizerPrefs.presets.map(\.name), label: { $0 }, selection: Binding(get: { selectedPreset.isEmpty ? flat : selectedPreset }, set: { choosePreset($0) })).frame(width: 240)
+                Button(tr("AutoEQ / Equalizer APO dosyası içe aktar…")) { importFile() }.buttonStyle(FButtonStyle())
+                Button(tr("Ön ayarı sil")) { deletePreset() }.buttonStyle(FButtonStyle()).disabled(selectedPreset.isEmpty)
+            }
+            HStack(spacing: 8) {
+                FTextField(placeholder: tr("Ön ayar adı"), text: $presetName).frame(width: 240)
+                Button(tr("Ön ayarı kaydet")) { savePreset() }.buttonStyle(FButtonStyle())
+            }
+            note(tr("Ön kazanç (dB) · −30 ile 0"))
+            FTextField(placeholder: "0", text: $preamp).frame(width: 160).onChange(of: preamp) { changed() }
+            heading(tr("Tepki eğrisi · 48 kHz"))
+            EqualizerCurve(design: curve).frame(height: 150).padding(10)
+                .background(RoundedRectangle(cornerRadius: theme.cardRadius).fill(theme.control))
+            if let d = curve {
+                let range = curveRange(d)
+                note(trf("Etkin ön kazanç {} dB · en yüksek yükseltme {} dB · {} etkin bant · aralık ±{} dB",
+                         String(format: "%+.1f", d.effectivePreampDb).replacingOccurrences(of: "+0.0", with: "0.0"), String(format: "%.1f", d.peakBoostDb), d.filters.count, Int(range)))
+            }
+            heading(tr("Bantlar"))
+            HStack(spacing: 8) {
+                Color.clear.frame(width: 28)
+                Text(tr("Tür")).frame(width: 150, alignment: .leading)
+                Text(tr("Frekans (Hz)")).frame(width: 110, alignment: .leading)
+                Text(tr("Kazanç (dB)")).frame(width: 100, alignment: .leading)
+                Text("Q").frame(width: 80, alignment: .leading)
+            }.font(.system(size: 12)).foregroundStyle(theme.muted)
+            ForEach($rows) { $row in
+                HStack(spacing: 8) {
+                    Toggle("", isOn: $row.on).labelsHidden().toggleStyle(.checkbox).frame(width: 28).help(tr("Bandı etkinleştir"))
+                    FPicker(items: EqualizerBandType.allCases, label: { $0.title }, selection: $row.type, height: 36).frame(width: 150)
+                    FTextField(placeholder: "", text: $row.frequency).frame(width: 110)
+                    FTextField(placeholder: "", text: $row.gain).frame(width: 100)
+                    FTextField(placeholder: "", text: $row.q).frame(width: 80)
+                    Button("×") { rows.removeAll { $0.id == row.id }; changed() }.buttonStyle(FButtonStyle(padding: EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))).help(tr("Bandı sil"))
+                }
+                .onChange(of: row.on) { changed() }.onChange(of: row.type) { changed() }
+                .onChange(of: row.frequency) { changed() }.onChange(of: row.gain) { changed() }.onChange(of: row.q) { changed() }
+            }
+            HStack(spacing: 8) {
+                Button(tr("Bant ekle")) { rows.append(Row(on: true, type: .peak, frequency: "1000", gain: "0", q: "1")); changed() }
+                    .buttonStyle(FButtonStyle()).disabled(rows.count >= EqualizerPreferences.maxBands)
+                Button(tr("Düzle")) { model.equalizerPrefs.bands = []; model.equalizerPrefs.preampDb = 0; model.equalizerPrefs.presetName = ""; selectedPreset = ""; load(); changed() }
+                    .buttonStyle(FButtonStyle())
+            }.padding(.top, 6)
+            if !validation.isEmpty { Text(validation).font(.system(size: 13)).foregroundStyle(theme.accent).fixedSize(horizontal: false, vertical: true).padding(.top, 8) }
+        }
+        .onAppear { if !loaded { loaded = true; selectedPreset = model.equalizerPrefs.presetName; presetName = model.equalizerPrefs.presetName; load(); drawCurve() } }
+    }
+
+    func note(_ t: String) -> some View { Text(t).font(.system(size: 12)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true).lineSpacing(3) }
+    func heading(_ t: String) -> some View { Text(t).font(.system(size: 19, weight: .semibold)).padding(.top, 14) }
+    func curveRange(_ d: EqualizerDesign) -> Double {
+        let points = (0..<240).map { d.responseDb(20 * pow(1000, Double($0) / 239)) }
+        return max(12, ceil((points.map(abs).max() ?? 0) / 6) * 6)
+    }
+    func load() {
+        rows = model.equalizerPrefs.bands.map { Row(on: $0.enabled, type: $0.type, frequency: Self.number($0.frequency), gain: Self.number($0.gainDb), q: Self.number($0.q)) }
+        preamp = Self.number(model.equalizerPrefs.preampDb)
+    }
+    /// Reads every field; on success the draft holds exactly what is shown.
+    func read() -> Bool {
+        guard let pre = Self.parse(preamp), pre >= EqualizerPreferences.minPreamp, pre <= 0 else { validation = tr("Ön kazancı −30 ile 0 dB arasında gir."); return false }
+        var bands: [EqualizerBand] = []
+        for (i, r) in rows.enumerated() {
+            guard let f = Self.parse(r.frequency), let g = Self.parse(r.gain), let q = Self.parse(r.q) else { validation = trf("Bant {}: frekans, kazanç ve Q için sayı gir.", i + 1); return false }
+            let band = EqualizerBand(r.type, f, g, q, enabled: r.on)
+            guard band.valid else { validation = trf("Bant {}: frekans 10–40000 Hz, kazanç −24 ile +24 dB, Q 0,1 ile 20 arasında olmalı.", i + 1); return false }
+            bands.append(band)
+        }
+        model.equalizerPrefs.preampDb = pre; model.equalizerPrefs.bands = bands; return true
+    }
+    func drawCurve() { curve = EqualizerDesign.create(EqualizerProfile(enabled: true, preampDb: model.equalizerPrefs.preampDb, bands: model.equalizerPrefs.bands), 48000) }
+    /// Edits are applied 180 ms after the last change, as on Windows.
+    func changed() {
+        pending?.cancel()
+        let w = DispatchWorkItem { [self] in
+            if read() { validation = ""; drawCurve(); model.applyEqualizerLive(model.equalizerPrefs.profile) }
+        }
+        pending = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: w)
+    }
+    func choosePreset(_ name: String) {
+        if name == flat { model.equalizerPrefs.bands = []; model.equalizerPrefs.preampDb = 0; model.equalizerPrefs.presetName = ""; selectedPreset = "" }
+        else if let p = model.equalizerPrefs.presets.first(where: { $0.name == name }) {
+            model.equalizerPrefs.bands = p.bands; model.equalizerPrefs.preampDb = p.preampDb; model.equalizerPrefs.presetName = p.name; selectedPreset = p.name; presetName = p.name
+        }
+        load(); changed()
+    }
+    func store(_ preset: EqualizerPreset) {
+        model.equalizerPrefs.presets.removeAll { $0.name.caseInsensitiveCompare(preset.name) == .orderedSame }
+        model.equalizerPrefs.presets.append(preset); model.equalizerPrefs.presetName = preset.name; selectedPreset = preset.name
+    }
+    func savePreset() {
+        let name = presetName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { validation = tr("Ön ayar için bir ad gir."); return }
+        guard read() else { return }
+        store(EqualizerPreset(name: name, preampDb: model.equalizerPrefs.preampDb, bands: model.equalizerPrefs.bands))
+        validation = tr("Ön ayar kaydedildi. Kalıcı olması için Kaydet'e bas.")
+    }
+    func deletePreset() {
+        guard !selectedPreset.isEmpty else { return }
+        model.equalizerPrefs.presets.removeAll { $0.name == selectedPreset }; model.equalizerPrefs.presetName = ""; selectedPreset = ""
+    }
+    func importFile() {
+        let panel = NSOpenPanel(); panel.title = tr("AutoEQ / Equalizer APO dosyası içe aktar…"); panel.allowedContentTypes = [.plainText]; panel.allowsOtherFileTypes = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            if size > 1024 * 1024 { throw MetadataError.message(tr("Dosya bir parametrik EQ profili için fazla büyük.")) }
+            var name = url.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "ParametricEQ", with: "", options: .caseInsensitive).trimmingCharacters(in: CharacterSet(charactersIn: " -_"))
+            if name.isEmpty { name = tr("İçe aktarılan profil") }
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let result = ParametricEqualizerFile.parse(text, name: name)
+            if result.preset.bands.isEmpty { validation = tr("Dosyada kullanılabilir filtre bulunamadı.") + (result.warnings.isEmpty ? "" : "\n" + result.warnings.joined(separator: "\n")); return }
+            model.equalizerPrefs.bands = result.preset.bands; model.equalizerPrefs.preampDb = result.preset.preampDb; model.equalizerPrefs.enabled = true
+            store(result.preset); presetName = result.preset.name; load(); drawCurve(); model.applyEqualizerLive(model.equalizerPrefs.profile)
+            validation = trf("İçe aktarıldı: {} · {} bant.", result.preset.name, result.preset.bands.count) + (result.warnings.isEmpty ? "" : "\n" + result.warnings.joined(separator: "\n"))
+        } catch { validation = tr("Dosya okunamadı: ") + error.localizedDescription }
+    }
+}
+
+/// Response curve 20 Hz–20 kHz, auto-ranged in 6 dB steps (at least ±12 dB), with a dashed 0 dB axis.
+struct EqualizerCurve: View {
+    @Environment(\.theme) var theme
+    let design: EqualizerDesign?
+    var body: some View {
+        Canvas { ctx, size in
+            guard let d = design else { return }
+            let points = (0..<240).map { d.responseDb(20 * pow(1000, Double($0) / 239)) }
+            let range = max(12, ceil((points.map(abs).max() ?? 0) / 6) * 6)
+            func y(_ db: Double) -> Double { size.height / 2 - db / range * (size.height / 2 - 4) }
+            var axis = Path(); axis.move(to: CGPoint(x: 0, y: y(0))); axis.addLine(to: CGPoint(x: size.width, y: y(0)))
+            ctx.stroke(axis, with: .color(theme.line), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            var p = Path(); p.move(to: CGPoint(x: 0, y: y(points[0])))
+            for i in 1..<points.count { p.addLine(to: CGPoint(x: Double(i) * size.width / Double(points.count - 1), y: y(points[i]))) }
+            ctx.stroke(p, with: .color(theme.accent), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
         }
     }
 }

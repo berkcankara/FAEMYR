@@ -31,15 +31,18 @@ cp "$ROOT/macOS/Info.plist" "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 ICONSET="$BUILD/Faemyr.iconset"; rm -rf "$ICONSET"; mkdir -p "$ICONSET"
-# Icon/Faemyr.png in the repo is truncated; take the largest PNG frame from the intact Windows .ico,
-# then place it on the macOS icon grid (824 px artwork centred on a 1024 px canvas).
+# Prefer the full-resolution Icon/Faemyr.png (restored in 0.10.54); fall back to the largest PNG frame of
+# the Windows .ico if the PNG cannot be decoded. The artwork is placed on the macOS icon grid
+# (824 px centred on a 1024 px canvas).
 MASTER="$BUILD/icon-master.png"
+if sips -g pixelWidth "$ROOT/Icon/Faemyr.png" >/dev/null 2>&1 && sips -s format png "$ROOT/Icon/Faemyr.png" --out "$BUILD/icon-ico.png" >/dev/null 2>&1; then :; else
 python3 - "$ROOT/Icon/Faemyr.ico" "$BUILD/icon-ico.png" <<'PY'
 import struct, sys
 d = open(sys.argv[1], 'rb').read(); n = struct.unpack('<H', d[4:6])[0]
 best = max((struct.unpack('<BBBBHHII', d[6 + 16*i:22 + 16*i]) for i in range(n)), key=lambda e: (e[0] or 256))
 open(sys.argv[2], 'wb').write(d[best[7]:best[7] + best[6]])
 PY
+fi
 sips -s format png -z 824 824 "$BUILD/icon-ico.png" --out "$MASTER" >/dev/null
 sips -p 1024 1024 "$MASTER" --out "$MASTER" >/dev/null
 for SIZE in 16 32 128 256 512; do

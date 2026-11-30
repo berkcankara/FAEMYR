@@ -334,13 +334,14 @@ public enum TrackQuery {
                 let value = (field.isEmpty ? g("text") : g("value")).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
                 let stats: (Track) -> ListeningStats = { t in history?.get(t) ?? { let s = ListeningStats(); s.addedAt = t.addedAt; return s }() }
                 var test: (Track) -> Bool
+                let folded = SearchText.fold(value)
                 switch field {
                 case "": test = { t in
                     let parts: [String] = [t.title, t.artist, t.album, t.albumArtist, t.audioPath]
-                    return parts.joined(separator: " ").ciContains(value) }
-                case "artist": test = { ($0.artist + " " + $0.albumArtist).ciContains(value) }
-                case "album": test = { $0.album.ciContains(value) }
-                case "format": test = { $0.codec.ciContains(value) || $0.audioPath.pathExtLower == value.lowercased() }
+                    return SearchText.containsFolded(parts.joined(separator: " "), folded) }
+                case "artist": test = { SearchText.containsFolded($0.artist + " " + $0.albumArtist, folded) }
+                case "album": test = { SearchText.containsFolded($0.album, folded) }
+                case "format": test = { SearchText.containsFolded($0.codec, folded) || $0.audioPath.pathExtLower == value.lowercased() }
                 case "year", "bits", "rate", "rating", "plays", "duration":
                     let compare = try numeric(value)
                     test = { t in

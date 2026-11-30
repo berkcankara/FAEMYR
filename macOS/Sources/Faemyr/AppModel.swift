@@ -162,6 +162,12 @@ final class AppModel {
     // Artist profile
     var artistBiography: ArtistBiography?
     var artistBiographyText = ""
+    var equalizerPrefs = EqualizerPreferences()
+    /// Applies a profile to the running output and refreshes the signal path.
+    func applyEqualizerLive(_ profile: EqualizerProfile) {
+        audio.applyEqualizer(profile)
+        if now != nil && (audio.isPlaying || audio.isPaused) { signalRaw = audio.signal }
+    }
     @ObservationIgnored var biographyTask: Task<Void, Never>?
     var artistPhotoPath: String?
     var artistPhotoCredit: ArtistPhoto?
@@ -185,6 +191,7 @@ final class AppModel {
             if let data { self.waveforms[t.path] = data } else { self.waveformStatus[t.path] = error }
         }
         audio.volume = Float(playerPrefs.volume); audio.muted = playerPrefs.muted
+        equalizerPrefs = EqualizerPreferences.load(); audio.applyEqualizer(equalizerPrefs.profile)
         audio.onEnded = { [weak self] in Task { @MainActor in await self?.advance(natural: true) } }
         audio.onAdvanced = { [weak self] t in Task { @MainActor in self?.gaplessAdvanced(t) } }
         audio.onFailed = { [weak self] message in Task { @MainActor in self?.status = message; self?.signalRaw = message; self?.resumePrepared = self?.now != nil } }
@@ -289,10 +296,122 @@ final class AppModel {
     }
     var currentPlaylist: LocalPlaylist? { playlists.first { $0.id == playlistId } }
 
+    // MARK: Search panel (SearchResults.cs)
+
+    struct SearchRow: Identifiable {
+        enum Kind { case artist(String), album(String), playlist(String), track(Track) }
+        let id = UUID()
+        let cover: String?, round: Bool, title: String, detail: String, trailing: String?, kind: Kind
+    }
+    struct SearchSection: Identifiable { let id: String; let title: String; var rows: [SearchRow] }
+    var searchSections: [SearchSection] = []
+    var searchNote = ""
+    var searchNoteIsError = false
+    var searchPanelOpen = false
+    var searchShowAllTracks = false
+    var searchMoreCount = 0
+    var searchTrackOverflow = false
+    var searchFocused = false
+    @ObservationIgnored var searchTrackMatches: [Track] = []
+    @ObservationIgnored var searchResultsQuery = ""
+    static let searchArtistLimit = 4, searchAlbumLimit = 6, searchPlaylistLimit = 3, searchTrackPreview = 8, searchTrackLimit = 200
+
+    /// Called after the typing delay; opens the panel only while the search box has focus.
     func searchChanged() {
         searchWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in Task { @MainActor in self?.refresh() } }
+        let w = DispatchWorkItem { [weak self] in Task { @MainActor in self?.updateSearchResults() } }
         searchWork = w; DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: w)
+    }
+    func updateSearchResults() {
+        guard libraryReady else { return }
+        if search.trimmingCharacters(in: .whitespaces).isEmpty { closeSearchResults(); return }
+        searchShowAllTracks = false; buildSearchResults()
+        if searchFocused && !fullscreen { searchPanelOpen = true }
+    }
+    func showSearchResults() {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard libraryReady, !fullscreen, !q.isEmpty else { return }
+        if searchResultsQuery != q { buildSearchResults() }
+        searchPanelOpen = true
+    }
+    func closeSearchResults() { searchPanelOpen = false; searchShowAllTracks = false; searchHighlight = -1 }
+
+    private static func rank(_ text: String, _ folded: String) -> Int {
+        let v = SearchText.fold(text); return v.hasPrefix(folded) ? 0 : v.range(of: folded, options: .literal) != nil ? 1 : 2
+    }
+    func buildSearchResults() {
+        let query = search.trimmingCharacters(in: .whitespaces); searchResultsQuery = query
+        searchSections = []; searchNote = ""; searchNoteIsError = false; searchMoreCount = 0; searchTrackOverflow = false
+        var err = ""; let match = TrackQuery.compile(query, listening, &err)
+        if !err.isEmpty { searchNote = err; searchNoteIsError = true; searchTrackMatches = []; return }
+        let folded = SearchText.fold(query)
+        // Same order as the All tracks page, with title matches first.
+        let tracks = library.filter(match).sorted { a, b in
+            let ra = Self.rank(a.title, folded) == 2 ? 1 : 0, rb = Self.rank(b.title, folded) == 2 ? 1 : 0
+            if ra != rb { return ra < rb }
+            if a.artist != b.artist { return a.artist.ciCompare(b.artist) == .orderedAscending }
+            if a.album != b.album { return a.album.ciCompare(b.album) == .orderedAscending }
+            if a.disc != b.disc { return a.disc < b.disc }
+            return a.number < b.number
+        }
+        searchTrackMatches = tracks
+        let names = Set(ArtistCatalog.cards(tracks).map { $0.name.lowercased() })
+        let artists = ArtistCatalog.cards(library).filter { names.contains($0.name.lowercased()) }
+            .sorted { (Self.rank($0.name, folded), -$0.tracks) < (Self.rank($1.name, folded), -$1.tracks) }.prefix(Self.searchArtistLimit)
+        let albums = albumCards(tracks).sorted { a, b in
+            let x = min(Self.rank(a.title, folded), Self.rank(a.artist, folded) + 1), y = min(Self.rank(b.title, folded), Self.rank(b.artist, folded) + 1)
+            return x != y ? x < y : a.title.ciCompare(b.title) == .orderedAscending
+        }.prefix(Self.searchAlbumLimit)
+        let lists = playlists.filter { SearchText.contains($0.name + " " + $0.description, query) }
+            .sorted { Self.rank($0.name, folded) < Self.rank($1.name, folded) }.prefix(Self.searchPlaylistLimit)
+        if artists.isEmpty && albums.isEmpty && lists.isEmpty && tracks.isEmpty { searchNote = tr("Sonuç bulunamadı."); return }
+        if !artists.isEmpty { searchSections.append(SearchSection(id: "artists", title: tr("Sanatçılar"), rows: artists.map {
+            SearchRow(cover: $0.cover, round: true, title: $0.name, detail: $0.detail, trailing: nil, kind: .artist($0.name)) })) }
+        if !albums.isEmpty { searchSections.append(SearchSection(id: "albums", title: tr("Albümler"), rows: albums.map {
+            SearchRow(cover: $0.cover, round: false, title: $0.title, detail: $0.artist + ($0.year > 0 ? " · \($0.year)" : ""), trailing: nil, kind: .album($0.key)) })) }
+        if !lists.isEmpty { searchSections.append(SearchSection(id: "playlists", title: tr("Çalma listeleri"), rows: lists.map { p in
+            var p = p; if p.smartQuery != nil { p.smartCount = PlaylistStore.resolve(p, library, listening).count }
+            return SearchRow(cover: p.cover.isEmpty ? nil : p.cover, round: false, title: p.name, detail: p.detail, trailing: nil, kind: .playlist(p.id)) })) }
+        if !tracks.isEmpty { searchSections.append(SearchSection(id: "tracks", title: tr("Parçalar"), rows: searchTrackRows())) }
+    }
+    private func searchTrackRows() -> [SearchRow] {
+        let shown = min(searchTrackMatches.count, searchShowAllTracks ? Self.searchTrackLimit : Self.searchTrackPreview)
+        searchMoreCount = !searchShowAllTracks && searchTrackMatches.count > shown ? searchTrackMatches.count : 0
+        searchTrackOverflow = searchShowAllTracks && searchTrackMatches.count > Self.searchTrackLimit
+        return searchTrackMatches.prefix(shown).map { SearchRow(cover: coverPath($0), round: false, title: $0.title, detail: $0.artist + " · " + $0.album, trailing: $0.duration, kind: .track($0)) }
+    }
+    var searchHighlight = -1
+    @ObservationIgnored var searchBoxFrame = CGRect.zero
+    @ObservationIgnored var searchPanelFrame = CGRect.zero
+    /// Down enters the results, Up returns to the box at the first row (SearchBox_PreviewKeyDown).
+    func moveSearchHighlight(_ delta: Int) -> Bool {
+        guard searchPanelOpen else { return false }
+        let count = searchSections.reduce(0) { $0 + $1.rows.count }
+        guard count > 0 else { return false }
+        searchHighlight = max(-1, min(count - 1, searchHighlight + delta)); return true
+    }
+    /// Enter opens the highlighted row, or the first result.
+    func openHighlightedSearchRow() {
+        let rows = searchSections.flatMap(\.rows)
+        guard !rows.isEmpty else { return }
+        openSearchRow(rows[rows.indices.contains(searchHighlight) ? searchHighlight : 0])
+    }
+    func showAllSearchTracks() {
+        searchShowAllTracks = true
+        if let i = searchSections.firstIndex(where: { $0.id == "tracks" }) { searchSections[i].rows = searchTrackRows() }
+    }
+    func openSearchRow(_ row: SearchRow) {
+        closeSearchResults()
+        if fullscreen { fullscreen = false }
+        switch row.kind {
+        case .artist(let name): openArtist(name)
+        case .album(let key): albumKey = key; view = "album"; refresh()
+        case .playlist(let id): playlistId = id; view = "playlist"; refresh()
+        case .track(let t):
+            // Plays the chosen track with all matching tracks as the queue.
+            rememberQueue(); queue = searchTrackMatches; queueIndex = queue.firstIndex { $0 === t } ?? 0; order.reset(queue.count, queueIndex)
+            Task { try? await play(t); if view == "queue" { refresh() } }
+        }
     }
 
     func recordNavigation() {
@@ -328,9 +447,9 @@ final class AppModel {
 
     func refresh() {
         guard libraryReady else { return }
-        searchWork?.cancel()
         recordNavigation()
-        let query = search.trimmingCharacters(in: .whitespaces)
+        // The top search shows its results in its own panel and never filters pages (0.10.54).
+        let query = ""
         var err = ""
         let match = TrackQuery.compile(query, listening, &err)
         let list = query.isEmpty ? library : library.filter(match)
@@ -363,7 +482,7 @@ final class AppModel {
         } else if view == "playlists" {
             for p in playlists where p.smartQuery != nil { p.smartCount = PlaylistStore.resolve(p, library, listening).count }
             pageTitle = tr("Çalma listelerin"); sectionTitle = tr("Senin seçkin")
-            playlistCards = playlists.filter { query.isEmpty || ($0.name + " " + $0.description).ciContains(query) }.sorted { $0.name.ciCompare($1.name) == .orderedAscending }
+            playlistCards = playlists.filter { query.isEmpty || SearchText.contains($0.name + " " + $0.description, query) }.sorted { $0.name.ciCompare($1.name) == .orderedAscending }
             if playlistCards.isEmpty { showCollectionEmpty = true; showEmptyPlaylistCreate = true; emptyTitle = query.isEmpty ? tr("Kendi seçkini oluştur.") : tr("Liste bulunamadı."); emptyHint = tr("Sevdiğin parçaları bir araya getir, listene bir kapak seç.") }
         } else {
             let albumSongs = view == "album" ? library.filter { $0.albumKey == albumKey } : nil
@@ -563,7 +682,7 @@ final class AppModel {
     }
     func detailsFor(_ t: Track) -> [MetadataField] {
         var f = [MetadataField("Dosya", t.audioPath), MetadataField("Sanatçı", t.artist), MetadataField("Albüm", t.album), MetadataField("Biçim", t.quality),
-                 MetadataField("Ortalama bitrate", t.bitRateLabel + " · " + tr(t.bitRateSource)), MetadataField("Süre", t.duration)]
+                 MetadataField("Ortalama bitrate", t.bitRateSource.isEmpty ? t.bitRateLabel : t.bitRateLabel + " · " + tr(t.bitRateSource)), MetadataField("Süre", t.duration)]
         if !t.wavPackInfo.isEmpty { f.append(MetadataField(tr("WavPack — decoder raporu"), t.wavPackInfo)) }
         f += t.fields
         return f.filter { panel.isVisible($0.key) }
@@ -584,6 +703,15 @@ final class AppModel {
             lyricsDocument = doc; lyricLines = doc?.lines ?? []; lyricActive = -2
             lyricsStatus = doc == nil ? tr("Dosyada söz yok. İnternette arayabilirsin.") : lyricsDescription(doc!)
             lyricsBusy = false
+            // A playing track with no lyrics in the file or cache is searched online once, after a short
+            // delay so skipping through tracks only searches the one that keeps playing (LyricsPanel.cs).
+            if doc == nil, now === t, lyricsPrefs.autoSearch, !AppBrand.offline("LYRICS"),
+               !t.title.trimmingCharacters(in: .whitespaces).isEmpty, !t.artist.trimmingCharacters(in: .whitespaces).isEmpty,
+               !(await service.wasAutoSearched(t)) {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled, now === t, lyricsDocument == nil else { return }
+                fetchLyrics(automatic: true)
+            }
         }
     }
     /// Online provider names (LRCLIB, lyrics.ovh) are not shown; local sources keep their label.
@@ -591,19 +719,26 @@ final class AppModel {
         let kind = d.instrumental ? tr(" · Enstrümantal") : !d.synced.isEmpty ? tr(" · Zamanlı sözler") : tr(" · Düz sözler")
         return LyricsService.isOnline(d) ? String(kind.dropFirst(3)) : tr(d.source) + kind
     }
-    func fetchLyrics() {
+    func fetchLyrics(automatic: Bool = false) {
         guard let t = now ?? inspected else { return }
-        lyricsBusy = true; lyricsStatus = tr("Şarkı sözleri aranıyor…")
+        lyricsBusy = true; lyricsStatus = automatic ? tr("Dosyada söz yok. İnternette aranıyor…") : tr("Şarkı sözleri aranıyor…")
         let service = lyricsService
         lyricsTask?.cancel()
         lyricsTask = Task {
             do {
                 let doc = try await service.fetch(t)
+                // The provider answered (found or not): never search this track automatically again.
+                // Network errors throw above and leave it eligible for a later play.
+                await service.markAutoSearched(t)
                 guard !Task.isCancelled else { return }
-                if let doc {
+                let localShown = lyricsDocument.map { $0.hasLyrics && !LyricsService.isOnline($0) } ?? false
+                // Never replace the file's own lyrics with an online result that is not timed.
+                if localShown && !LyricsService.isSynced(doc) {
+                    lyricsStatus = tr("İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor.")
+                } else if let doc {
                     lyricsDocument = doc; lyricLines = doc.lines; lyricActive = -2; lyricsStatus = lyricsDescription(doc)
                     do { try await service.save(t, doc) } catch { lyricsStatus = lyricsDescription(doc) + tr(" · Çevrimdışı kaydedilemedi.") }
-                } else { lyricsStatus = tr("Bu kayıtla eşleşen söz bulunamadı.") }
+                } else { lyricsStatus = automatic ? tr("Dosyada söz yok; internette de eşleşen söz bulunamadı.") : tr("Bu kayıtla eşleşen söz bulunamadı.") }
             } catch is URLError { lyricsStatus = tr("İnternet bağlantısı veya söz servisine erişim yok. Yeniden deneyebilirsin.") }
             catch { lyricsStatus = error.localizedDescription }
             lyricsBusy = false

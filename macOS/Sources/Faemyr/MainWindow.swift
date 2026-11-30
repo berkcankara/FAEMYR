@@ -20,15 +20,22 @@ struct MainWindowView: View {
                 .clipped()
                 if !hidden("player") { PlayerBar() }
             }
+            if model.searchPanelOpen && !model.fullscreen {
+                SearchPanel()
+                    .padding(.leading, 76 + 46 + 4).padding(.top, 44 + 2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .transition(.opacity)
+            }
             if model.fullscreen { FullscreenPlayer().transition(.opacity) }
         }
+        .animation(.easeOut(duration: 0.15), value: model.searchPanelOpen)
         .background { ZStack { theme.c("WorkspaceSurface"); PageBackdrop() }.ignoresSafeArea() }
         .environment(\.theme, theme)
         .foregroundStyle(theme.ink)
         .font(theme.font(14))
         .frame(minWidth: 1120, minHeight: 720)
         .ignoresSafeArea()
-        .background(WindowConfigurator())
+        .background(WindowConfigurator(background: NSColor(theme.c("WorkspaceSurface"))))
         .animation(.easeInOut(duration: 0.3), value: model.ui.showRightPanel)
         .animation(.easeInOut(duration: 0.25), value: model.fullscreen)
     }
@@ -77,11 +84,16 @@ struct TitleBar: View {
                         TextField("", text: $model.search, prompt: Text(prompt).foregroundStyle(theme.muted.opacity(0.65)))
                             .textFieldStyle(.plain).font(theme.font(13)).foregroundStyle(theme.ink)
                             .focused($searchFocused)
-                            .onChange(of: model.search) { model.searchChanged() }
-                            .onSubmit { model.refresh() }
-                            .onExitCommand { model.search = ""; searchFocused = false; model.refresh() }
+                            .onChange(of: model.search) { model.searchHighlight = -1; model.searchChanged() }
+                            .onSubmit { model.searchWork?.cancel(); if !model.searchPanelOpen || model.searchResultsQuery != model.search.trimmingCharacters(in: .whitespaces) { model.updateSearchResults() }; model.openHighlightedSearchRow() }
+                            .onKeyPress(.downArrow) { model.moveSearchHighlight(1) ? .handled : .ignored }
+                            .onKeyPress(.upArrow) { model.moveSearchHighlight(-1) ? .handled : .ignored }
+                            .onExitCommand {
+                                if model.searchPanelOpen && model.searchHighlight >= 0 { model.searchHighlight = -1; return }
+                                model.closeSearchResults(); model.search = ""; searchFocused = false; NSApp.keyWindow?.makeFirstResponder(nil)
+                            }
                         if !model.search.isEmpty && expanded {
-                            Button { model.search = ""; model.refresh() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.muted) }.buttonStyle(.plain).padding(.trailing, 8)
+                            Button { model.search = ""; model.closeSearchResults() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.muted) }.buttonStyle(.plain).padding(.trailing, 8)
                         }
                     }
                     .frame(width: expanded ? expandedSearch : collapsedSearch, height: 34)
@@ -89,12 +101,17 @@ struct TitleBar: View {
                     .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(theme.c("CaptionInk"), lineWidth: 1))
                     .contentShape(Rectangle())
                     .onTapGesture { searchFocused = true }
-                    if !model.search.isEmpty && !expanded { Circle().fill(theme.accent).frame(width: 4, height: 4).padding(5) }
                 }
                 .padding(.leading, 4)
                 .help(tr("Parça, albüm veya sanatçı ara"))
                 .onHover { h in hovering = h; updateExpanded() }
-                .onChange(of: searchFocused) { updateExpanded() }
+                .onChange(of: searchFocused) {
+                    updateExpanded()
+                    model.searchFocused = searchFocused
+                    if searchFocused { model.showSearchResults() }
+                }
+                .onChange(of: model.searchPanelOpen) { updateExpanded() }
+                .background(GeometryReader { g in Color.clear.onAppear { model.searchBoxFrame = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { model.searchBoxFrame = g.frame(in: .global) } })
                 Spacer(minLength: 16)
                 Button { togglePanel() } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 15, weight: .regular)).foregroundStyle(theme.c("CaptionInk"))
@@ -120,9 +137,9 @@ struct TitleBar: View {
     func updateExpanded() {
         if searchFocused && !focusArmed && !hovering { searchFocused = false; NSApp.keyWindow?.makeFirstResponder(nil); return }
         if searchFocused { focusArmed = true } else if !hovering { focusArmed = false }
-        let target = hovering || searchFocused
+        let target = hovering || searchFocused || model.searchPanelOpen
         if target { withAnimation(.easeOut(duration: 0.21)) { expanded = true } }
-        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { if !hovering && !searchFocused { withAnimation(.easeOut(duration: 0.21)) { expanded = false } } } }
+        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { if !hovering && !searchFocused && !model.searchPanelOpen { withAnimation(.easeOut(duration: 0.21)) { expanded = false } } } }
     }
     func togglePanel() { model.ui.showRightPanel.toggle(); model.saveInterface() }
 }
@@ -182,7 +199,7 @@ struct Sidebar: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
     var activeKey: String {
-        if model.showSettings { return "settings" }
+        // The settings window is modeless: keep highlighting the page that is open behind it (0.10.54).
         switch model.view { case "artists", "artist": return "artists"; case "tracks": return "tracks"; case "favorites": return "favorites"; case "playlists", "playlist": return "playlists"; case "queue": return "queue"; default: return "albums" }
     }
     var body: some View {
@@ -289,13 +306,21 @@ struct PageBackdrop: View {
 
 /// Positions the traffic lights in the 44 pt title bar and keeps the window chrome transparent.
 struct WindowConfigurator: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { let v = ConfigView(); return v }
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    /// Theme canvas behind the SwiftUI content, so the first frames and exposed areas are never
+    /// white (0.10.54: "Remove white flashes at startup").
+    var background: NSColor = .black
+    func makeNSView(context: Context) -> NSView { let v = ConfigView(); v.background = background; return v }
+    func updateNSView(_ nsView: NSView, context: Context) {
+        guard let v = nsView as? ConfigView else { return }
+        v.background = background; v.window?.backgroundColor = background
+    }
     final class ConfigView: NSView {
         var observers: [NSObjectProtocol] = []
+        var background: NSColor = .black
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let w = window else { return }
+            w.backgroundColor = background
             w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
             w.styleMask.insert(.fullSizeContentView)
             w.isMovableByWindowBackground = false
@@ -324,5 +349,109 @@ struct WindowDragArea: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             if event.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: event) }
         }
+    }
+}
+
+// MARK: - Search results panel (SearchResults.cs)
+
+/// Results open in an enlarged panel attached below the search box, grouped into artists, albums,
+/// playlists and tracks. The page behind it is never filtered.
+struct SearchPanel: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    @Local private var monitor: Any?
+    var body: some View {
+        GeometryReader { window in
+            let width = (window.size.width * 0.42).clamped(400, 640)
+            let maxHeight = ((window.size.height + 46) * 0.72).clamped(260, 680)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !model.searchNote.isEmpty && model.searchSections.isEmpty {
+                            Text(model.searchNote).font(theme.font(14)).foregroundStyle(model.searchNoteIsError ? theme.accent : theme.muted)
+                                .fixedSize(horizontal: false, vertical: true).padding(EdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 8))
+                        }
+                        let flat = model.searchSections.flatMap(\.rows)
+                        ForEach(Array(model.searchSections.enumerated()), id: \.element.id) { si, section in
+                            Text(section.title).font(theme.font(12, .semibold)).foregroundStyle(theme.muted)
+                                .padding(EdgeInsets(top: si == 0 ? 4 : 14, leading: 8, bottom: 6, trailing: 8))
+                            ForEach(section.rows) { row in
+                                let index = flat.firstIndex { $0.id == row.id } ?? -1
+                                SearchResultRow(row: row, highlighted: index == model.searchHighlight).id(row.id)
+                            }
+                            if section.id == "tracks" {
+                                if model.searchMoreCount > 0 {
+                                    Button { model.showAllSearchTracks() } label: {
+                                        Text(tr("Tüm parçaları göster") + " · " + numberText(model.searchMoreCount)).foregroundStyle(theme.accent)
+                                            .padding(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 8)).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                } else if model.searchTrackOverflow {
+                                    Text(tr("Daha fazla sonuç için aramayı daralt.")).font(theme.font(14)).foregroundStyle(theme.muted).padding(EdgeInsets(top: 10, leading: 8, bottom: 10, trailing: 8))
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+                .scrollIndicators(.automatic)
+                .frame(width: width).frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
+                .onChange(of: model.searchHighlight) {
+                    let flat = model.searchSections.flatMap(\.rows)
+                    if flat.indices.contains(model.searchHighlight) { proxy.scrollTo(flat[model.searchHighlight].id) }
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: theme.panelRadius, style: .continuous).fill(theme.surface))
+            .overlay(RoundedRectangle(cornerRadius: theme.panelRadius, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: theme.panelRadius, style: .continuous))
+            .shadow(color: .black.opacity(0.32), radius: 13, y: 8)
+            .background(GeometryReader { g in Color.clear.onAppear { model.searchPanelFrame = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { model.searchPanelFrame = g.frame(in: .global) } })
+        }
+        .onAppear {
+            // Clicks on the page (outside the panel and the search box) close it, and still reach the page.
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
+                if let w = e.window, let content = w.contentView {
+                    let p = CGPoint(x: e.locationInWindow.x, y: content.bounds.height - e.locationInWindow.y)
+                    if !model.searchPanelFrame.contains(p) && !model.searchBoxFrame.contains(p) { model.closeSearchResults() }
+                }
+                return e
+            }
+        }
+        .onDisappear { if let m = monitor { NSEvent.removeMonitor(m) }; monitor = nil; model.searchHighlight = -1 }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in model.closeSearchResults() }
+    }
+}
+
+struct SearchResultRow: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    let row: AppModel.SearchRow
+    let highlighted: Bool
+    @Local private var hover = false
+    var body: some View {
+        Button { model.openSearchRow(row) } label: {
+            HStack(spacing: 0) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: row.round ? 20 : theme.cardRadius * 0.4).fill(theme.control)
+                    Text("♫").foregroundStyle(.gray)
+                    Thumb(path: row.cover, pixels: 120, radius: row.round ? 20 : theme.cardRadius * 0.4)
+                }
+                .frame(width: 40, height: 40).clipShape(row.round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: theme.cardRadius * 0.4)))
+                .padding(.trailing, 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).font(theme.font(15, .semibold)).lineLimit(1).truncationMode(.tail)
+                    Text(row.detail).font(theme.font(12)).foregroundStyle(theme.muted).lineLimit(1).truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
+                if let t = row.trailing { Text(t).font(theme.font(12)).foregroundStyle(theme.muted).padding(.leading, 12).padding(.trailing, 4) }
+            }
+            .padding(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(highlighted ? theme.selected : hover ? theme.hover : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 1)
+        .onHover { hover = $0 }
+        .help(row.title + "\n" + row.detail)
     }
 }

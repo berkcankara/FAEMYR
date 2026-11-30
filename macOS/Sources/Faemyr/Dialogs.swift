@@ -125,7 +125,7 @@ struct PlaylistEditorView: View {
     static func open(_ t: Track, _ model: AppModel) {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 650), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         w.title = t.title + " — metadata"; w.isReleasedWhenClosed = false
-        w.contentView = NSHostingView(rootView: RawMetadataView(track: t).environment(model).environment(\.theme, model.theme))
+        w.contentView = NSHostingView(rootView: RawMetadataView(track: t, probe: t.probeJson.isEmpty && t.probeDeferred ? (model.store?.probeJson(t.path) ?? "") : t.probeJson).environment(model).environment(\.theme, model.theme))
         w.center(); windows.append(w); w.makeKeyAndOrderFront(nil)
     }
 }
@@ -133,9 +133,10 @@ struct PlaylistEditorView: View {
 struct RawMetadataView: View {
     @Environment(\.theme) var theme
     let track: Track
+    var probe = ""
     @Local private var tab = 1
     var json: String {
-        if !track.probeJson.isEmpty { return track.probeJson }
+        if !probe.isEmpty { return probe }
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; e.dateEncodingStrategy = .iso8601
         return (try? e.encode(track)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }

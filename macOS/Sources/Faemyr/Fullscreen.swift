@@ -9,7 +9,11 @@ struct FullscreenPlayer: View {
     @Environment(\.theme) var theme
     @Local private var controlsVisible = true
     @Local private var lastMove = Date()
-    @Local private var tint: RGBA?
+    @Local private var previousCover: String?
+    @Local private var previousCoverOpacity = 0.0
+    @Local private var textOpacity = 1.0
+    @Local private var textOffset = 0.0
+    @Local private var coverCenter = CGPoint.zero
     let idle = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -22,8 +26,7 @@ struct FullscreenPlayer: View {
             let size = (min(bodyHeight - 200 * theme.ui.fontScale / 100, (showLyrics ? width * 0.39 : width * 0.60) - 80)).clamped(140, 580)
             let lyricScale = (width / 1500).clamped(1.1, 1.45) * 1.35
             ZStack {
-                theme.canvas
-                LinearGradient(colors: [Color(tint ?? theme.palette["Canvas"]), theme.canvas], startPoint: .topLeading, endPoint: .bottomTrailing)
+                FullscreenBackdrop(cover: model.coverPath(t), coverCenter: coverCenter)
                 VStack(spacing: 0) {
                     HStack {
                         Spacer()
@@ -40,15 +43,22 @@ struct FullscreenPlayer: View {
                                 RoundedRectangle(cornerRadius: theme.cardRadius).fill(theme.surface)
                                 Text("♫").font(theme.font(64)).foregroundStyle(theme.muted)
                                 Thumb(path: model.coverPath(t), pixels: 1200, radius: theme.cardRadius)
+                                // FullscreenTransitions.cs: the previous cover fades out over the new one.
+                                if let previousCover { Thumb(path: previousCover, pixels: 1200, radius: theme.cardRadius).opacity(previousCoverOpacity) }
                             }
                             .frame(width: size, height: size)
                             .shadow(color: .black.opacity(0.35), radius: 30, y: 12)
+                            .background(GeometryReader { g in
+                                let f = g.frame(in: .named("fullscreen"))
+                                Color.clear.onAppear { coverCenter = CGPoint(x: f.midX, y: f.midY) }.onChange(of: f) { coverCenter = CGPoint(x: f.midX, y: f.midY) }
+                            })
                             VStack(spacing: 0) {
                                 Text(t?.title ?? tr("Henüz çalan parça yok")).font(theme.font(38, .bold)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.5)
                                 if let t { ArtistLinks(names: t.artist, size: 20, color: theme.muted).multilineTextAlignment(.center).lineLimit(2).padding(.top, 8) }
                                 if let t { Text(t.quality).font(theme.font(12)).foregroundStyle(theme.muted).padding(.top, 10) }
                             }
                             .frame(width: min(showLyrics ? width * 0.43 : width - 100, 760)).padding(.top, 24)
+                            .opacity(textOpacity).offset(y: textOffset)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 24))
@@ -68,6 +78,7 @@ struct FullscreenPlayer: View {
                             }
                             .frame(maxWidth: .infinity, maxHeight: bodyHeight)
                             .padding(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 16))
+                            .opacity(textOpacity)
                             .transition(.opacity.combined(with: .offset(x: 40)))
                         }
                     }
@@ -80,20 +91,126 @@ struct FullscreenPlayer: View {
                 }
             }
         }
+        .coordinateSpace(name: "fullscreen")
         .ignoresSafeArea()
+        .onChange(of: model.coverPath(t)) { old, _ in trackChanged(from: old) }
         .onContinuousHover { _ in lastMove = Date(); if !controlsVisible { withAnimation(.easeOut(duration: 0.25)) { controlsVisible = true } } }
         .onReceive(idle) { _ in
             // FullscreenControlsAutoHide.cs: hide after 3 s without pointer movement while playing.
             if controlsVisible && model.isPlaying && Date().timeIntervalSince(lastMove) > 3 { withAnimation(.easeInOut(duration: 0.4)) { controlsVisible = false } }
             if !controlsVisible { NSCursor.setHiddenUntilMouseMoves(true) }
         }
-        .task(id: model.coverPath(t)) {
-            guard let p = model.coverPath(t), let img = await ImageCache.shared.load(p, 256), let (r, g, b) = img.averageRGB else { tint = nil; return }
-            let light = model.themeId == "light"
-            tint = light ? RGBA(UInt8(200 + r * 0.2), UInt8(200 + g * 0.2), UInt8(200 + b * 0.2)) : RGBA(UInt8((r * 0.45).clamped(10, 90)), UInt8((g * 0.45).clamped(10, 90)), UInt8((b * 0.45).clamped(10, 100)))
-        }
         .onAppear { if let w = NSApp.keyWindow, !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) } }
         .onDisappear { if let w = NSApp.windows.first(where: { $0.styleMask.contains(.fullScreen) && $0.identifier?.rawValue != "mini" }) { w.toggleFullScreen(nil) } }
+    }
+}
+
+extension FullscreenPlayer {
+    /// Track change: the old cover fades out over 650 ms, the title block slides up and fades in with the
+    /// lyrics over 480 ms (FullscreenTransitions.cs). Colors crossfade in FullscreenBackdrop.
+    func trackChanged(from old: String?) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { previousCover = nil; return }
+        previousCover = old; previousCoverOpacity = old == nil ? 0 : 1
+        textOpacity = 0; textOffset = 12
+        withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.65)) { previousCoverOpacity = 0 } completion: { if previousCoverOpacity == 0 { previousCover = nil } }
+        withAnimation(.timingCurve(0.215, 0.61, 0.355, 1, duration: 0.48)) { textOpacity = 1; textOffset = 0 }
+    }
+}
+
+/// Album gradient, crossfading previous gradient, three music-reactive lights and the loudness shade
+/// (FullscreenAura.cs, FullscreenAmbience.cs). Analysis reads the scope buffer only.
+struct FullscreenBackdrop: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    let cover: String?
+    let coverCenter: CGPoint
+    @Local private var stops: [RGBA] = []
+    @Local private var previousStops: [RGBA] = []
+    @Local private var previousOpacity = 0.0
+    @Local private var lights: [RGBA] = []
+    @Local private var motion = AuraMotion()
+    var body: some View {
+        let light = model.themeId == "light"
+        let fallback = theme.palette["Accent"]
+        let current = stops.isEmpty ? FullscreenPalette.gradient(nil, light: light, fallback: theme.palette["Canvas"]) : stops
+        let lightColors = lights.isEmpty ? [fallback, fallback, fallback].map { FullscreenPalette.auraColor($0, light: light) } : lights
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        GeometryReader { geo in
+            ZStack {
+                gradient(current)
+                if previousOpacity > 0 && !previousStops.isEmpty { gradient(previousStops).opacity(previousOpacity) }
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduce || (!model.isPlaying && motion.aura.settled && motion.ambience.opacity == 0))) { tl in
+                    let f = motion.advance(model, now: tl.date, light: light, reduce: reduce)
+                    let w = geo.size.width, h = geo.size.height, size = min(w, h)
+                    let c = coverCenter == .zero ? CGPoint(x: w * 0.3, y: h * 0.5) : coverCenter
+                    let centers = [CGPoint(x: c.x + f.driftX * w, y: c.y + f.driftY * h),
+                                   CGPoint(x: w * 0.80 - f.driftX * w * 0.6, y: h * 0.24 + f.driftY * h),
+                                   CGPoint(x: w * 0.58 + f.driftY * w * 0.5, y: h * 0.86 - f.driftX * h * 0.5)]
+                    let diameters = [size * 1.25, size * 1.0, size * 0.85]
+                    let scales = [f.primaryScale, f.secondaryScale, f.accentScale], opacities = [f.primaryOpacity, f.secondaryOpacity, f.accentOpacity]
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { i in
+                            let col = Color(lightColors[i])
+                            Circle()
+                                .fill(RadialGradient(stops: [.init(color: col.opacity(0.85), location: 0), .init(color: col.opacity(0.38), location: 0.45), .init(color: col.opacity(0), location: 1)],
+                                                     center: .center, startRadius: 0, endRadius: diameters[i] / 2))
+                                .frame(width: diameters[i], height: diameters[i])
+                                .scaleEffect(scales[i])
+                                .position(centers[i])
+                                .opacity(opacities[i])
+                        }
+                        Color.black.opacity(motion.ambience.opacity)
+                    }
+                    .drawingGroup()
+                }
+                .allowsHitTesting(false)
+            }
+            .clipped()
+        }
+        .task(id: cover) { await loadColors(light: light) }
+        .onChange(of: model.themeId) { Task { await loadColors(light: model.themeId == "light") } }
+    }
+    func gradient(_ s: [RGBA]) -> some View {
+        LinearGradient(stops: [.init(color: Color(s[0]), location: 0), .init(color: Color(s[1]), location: 0.58), .init(color: Color(s[2]), location: 1)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    /// Track changes crossfade colors over 900 ms; entering fullscreen shows them at once.
+    func loadColors(light: Bool) async {
+        var dominant: (RGBA, RGBA)?
+        if let p = cover, let img = await ImageCache.shared.load(p, 256), let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            dominant = await Task.detached { FullscreenPalette.dominant(cg) }.value
+        }
+        let next = FullscreenPalette.gradient(dominant, light: light, fallback: theme.palette["Canvas"])
+        let accent = theme.palette["Accent"]
+        let (first, second) = dominant ?? (accent, accent)
+        let mixed = RGBA(UInt8((Int(first.r) + Int(second.r)) / 2), UInt8((Int(first.g) + Int(second.g)) / 2), UInt8((Int(first.b) + Int(second.b)) / 2))
+        let nextLights = [first, second, mixed].map { FullscreenPalette.auraColor($0, light: light) }
+        let animate = !stops.isEmpty && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animate {
+            previousStops = stops; previousOpacity = 1; stops = next
+            withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.9)) { previousOpacity = 0; lights = nextLights }
+        } else { stops = next; lights = nextLights; previousOpacity = 0 }
+    }
+}
+
+/// Per-frame analysis state kept outside SwiftUI's observation so stepping it does not re-render the page.
+final class AuraMotion {
+    let aura = FullscreenAura()
+    let ambience = FullscreenAmbience()
+    var last: Date?
+    func advance(_ model: AppModel, now: Date, light: Bool, reduce: Bool) -> AuraFrame {
+        let seconds = last.map { now.timeIntervalSince($0) } ?? 1.0 / 30; last = now
+        let playing = model.audio.isPlaying && !reduce
+        var bands = AuraBands(), energy = 0.0
+        if playing {
+            let rate = model.audio.scope.sampleRate
+            let s = model.audio.scope.latest(Int((rate * 0.08).rounded(.up)).clamped(128, 16384))
+            energy = FullscreenAmbience.energy(s.left, s.right, channels: 2)
+            bands = FullscreenAura.bands(s.left, s.right, channels: 2, sampleRate: Int(s.rate))
+        }
+        ambience.step(energy, playing: playing, light: light, seconds: seconds)
+        if reduce { aura.reset(); ambience.reset(); return aura.frame }
+        return aura.step(bands, playing: playing, light: light, seconds: seconds)
     }
 }
 

@@ -32,6 +32,8 @@ import FaemyrCore
             case "settings": break
             default: model.navigate(view)
             }
+            if let sec = value("--section") { model.settingsSection = sec }
+            if let q = value("--search") { model.search = q; model.searchFocused = true; model.updateSearchResults() }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             let root: AnyView = view == "settings"
                 ? AnyView(SettingsView(close: { _ in }).environment(model))

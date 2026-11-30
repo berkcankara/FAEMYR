@@ -23,7 +23,7 @@ struct TrackTable: View {
         let hero = model.isHero
         GeometryReader { geo in
             let p = theme.ui
-            let cols = TrackColumns(favorite: p.showTrackFavorites, number: p.showTrackNumbers, artist: p.showArtists && (!hero || p.artistsInAlbums), format: p.showFormats,
+            let cols = TrackColumns(favorite: p.showTrackFavorites, number: p.showTrackNumbers && model.view != "tracks", artist: p.showArtists && (!hero || p.artistsInAlbums), format: p.showFormats,
                                     bitrate: p.showBitrate && (hero || p.technicalColumnsEverywhere), waveform: p.showWaveforms && (hero || p.technicalColumnsEverywhere),
                                     duration: p.showDurations, narrow: geo.size.width < 700, waveformWidth: (geo.size.width * 0.17).clamped(85, p.waveformMaximum), artistWidth: p.artistColumnWidth)
             let rowHeight = max(p.rowHeight, 25 * p.fontScale / 100 + 10) + (hero ? 6 : 0)
@@ -141,12 +141,14 @@ struct TrackRow: View {
                 }
                 .frame(width: cols.numberWidth, alignment: .leading).padding(.horizontal, 4)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.title).foregroundStyle(isCurrent ? theme.playing : theme.ink).lineLimit(1)
-                HStack(spacing: 0) {
+            // Ratings sit beside the title block and are centred on the row (0.10.54), not on the artist line.
+            HStack(alignment: .center, spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(track.title).foregroundStyle(isCurrent ? theme.playing : theme.ink).lineLimit(1)
                     ArtistLinks(names: track.artist, size: 11, color: theme.muted).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    if theme.ui.showRatings { StarRating(value: track.rating) { model.rate(track, $0) }.frame(width: 84, height: 18).padding(.leading, 8) }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if theme.ui.showRatings { StarRating(value: track.rating) { model.rate(track, $0) }.frame(width: 84, height: 18).padding(.leading, 8) }
             }
             .padding(.horizontal, 12).frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
             if cols.artist { ArtistLinks(names: track.artist, size: 14).lineLimit(1).padding(.horizontal, 12).frame(width: cols.artistWidth, alignment: .leading) }

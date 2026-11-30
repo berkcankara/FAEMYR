@@ -59,8 +59,15 @@ public enum Lrc {
 }
 
 public struct LyricsPreferences: Codable { public var followCurrentLine = true
-    enum CodingKeys: String, CodingKey { case followCurrentLine = "FollowCurrentLine" }
+    /// Search online once for tracks without lyrics (0.10.54+).
+    public var autoSearch = true
+    enum CodingKeys: String, CodingKey { case followCurrentLine = "FollowCurrentLine", autoSearch = "AutoSearch" }
     public init() {}
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        followCurrentLine = (try? c.decodeIfPresent(Bool.self, forKey: .followCurrentLine)) ?? true
+        autoSearch = (try? c.decodeIfPresent(Bool.self, forKey: .autoSearch)) ?? true
+    }
     public static var path: String { Paths.file("lyrics-settings.json") }
     public static func load() -> LyricsPreferences { PlayerJson.read(LyricsPreferences.self, path) ?? LyricsPreferences() }
     public func save() { try? PlayerJson.write(Self.path, self) }
@@ -122,11 +129,27 @@ public actor LyricsService {
     }
 
     public func local(_ t: Track) async -> LyricsDocument? {
-        if let e = Self.embedded(t) { return Self.cueLyrics(t, e) }
-        let sidecar = ((t.audioPath as NSString).deletingPathExtension) + ".lrc"
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: sidecar), (attrs[.size] as? Int ?? 0) <= 262144,
-           let data = FileManager.default.contents(atPath: sidecar), let doc = Self.fromText(String(decoding: data, as: UTF8.self), "Yerel LRC") { return Self.cueLyrics(t, doc) }
-        return readCache(t)
+        func fromFiles() -> LyricsDocument? {
+            if let e = Self.embedded(t) { return Self.cueLyrics(t, e) }
+            let sidecar = ((t.audioPath as NSString).deletingPathExtension) + ".lrc"
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: sidecar), (attrs[.size] as? Int ?? 0) <= 262144,
+               let data = FileManager.default.contents(atPath: sidecar), let doc = Self.fromText(String(decoding: data, as: UTF8.self), "Yerel LRC") { return Self.cueLyrics(t, doc) }
+            return nil
+        }
+        let local = fromFiles()
+        if let l = local, l.instrumental || Self.isSynced(l) { return l }
+        // Plain file lyrics give way to timed lyrics found online earlier; the music file is never modified.
+        let cached = readCache(t)
+        return local == nil || Self.isSynced(cached) ? cached ?? local : local
+    }
+    public static func isSynced(_ d: LyricsDocument?) -> Bool { d.map { !Lrc.parse($0.synced).isEmpty } ?? false }
+    /// A marker per track records that the one automatic search already ran, so a track without
+    /// published lyrics is not searched again on every play.
+    func autoMarker(_ t: Track) -> String { (directory as NSString).appendingPathComponent(Self.key(t) + ".searched") }
+    public func wasAutoSearched(_ t: Track) -> Bool { FileManager.default.fileExists(atPath: autoMarker(t)) }
+    public func markAutoSearched(_ t: Track) {
+        try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: autoMarker(t), contents: Data())
     }
     func cachePath(_ t: Track) -> String { (directory as NSString).appendingPathComponent(Self.key(t) + ".json") }
     public func readCache(_ t: Track) -> LyricsDocument? {

@@ -117,3 +117,24 @@ public func numberText(_ value: Int) -> String {
     let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = L.locale
     return f.string(from: NSNumber(value: value)) ?? "\(value)"
 }
+
+/// SearchText.cs: search matching independent of the interface language. Under a Turkish locale,
+/// case-insensitive comparison keeps I/ı and İ/i apart, so "egoist" missed "EGOIST". Here all four
+/// fold to "i"; every other character is lowercased without locale rules (accents still count).
+public enum SearchText {
+    public static func fold(_ value: String) -> String {
+        var out = String.UnicodeScalarView()
+        for u in value.unicodeScalars {
+            switch u {
+            case "I", "ı", "İ": out.append("i")
+            default: out.append(contentsOf: String(u).lowercased().unicodeScalars)
+            }
+        }
+        return String(out)
+    }
+    /// `folded` must already be folded.
+    public static func containsFolded(_ text: String, _ folded: String) -> Bool {
+        folded.isEmpty || fold(text).range(of: folded, options: .literal) != nil
+    }
+    public static func contains(_ text: String, _ query: String) -> Bool { containsFolded(text, fold(query)) }
+}

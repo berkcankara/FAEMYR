@@ -89,6 +89,8 @@ struct LyricsCard: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
     var compact: Bool
+    /// Untimed lyrics from the file can still be upgraded to timed lyrics online (LyricsPanel.cs).
+    func untimedLocal(_ d: LyricsDocument?) -> Bool { guard let d else { return false }; return !d.instrumental && !LyricsService.isOnline(d) && model.lyricLines.isEmpty }
     var body: some View {
         let doc = model.lyricsDocument
         VStack(alignment: .leading, spacing: 0) {
@@ -103,8 +105,8 @@ struct LyricsCard: View {
                 ScrollView { Text(doc.instrumental ? tr("Bu kayıt enstrümantal olarak işaretlenmiş.") : doc.plain).font(theme.font(16)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 300).scrollIndicators(.never).padding(.top, 10)
             }
-            if doc == nil || LyricsService.isOnline(doc) {
-                Button(LyricsService.isOnline(doc) ? tr("Yeniden ara") : tr("İnternette bul")) { model.fetchLyrics() }
+            if doc == nil || LyricsService.isOnline(doc) || untimedLocal(doc) {
+                Button(LyricsService.isOnline(doc) ? tr("Yeniden ara") : untimedLocal(doc) ? tr("Zamanlı sözleri ara") : tr("İnternette bul")) { model.fetchLyrics() }
                     .buttonStyle(FButtonStyle(padding: EdgeInsets(top: 9, leading: 10, bottom: 9, trailing: 10))).font(theme.font(12))
                     .frame(maxWidth: .infinity).disabled(model.lyricsBusy)
                     .padding(.top, 12).padding(.bottom, 7)

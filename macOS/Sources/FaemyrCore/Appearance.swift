@@ -81,10 +81,10 @@ public enum Themes {
     static let names = ["Canvas", "Surface", "PanelSurface", "PlayerSurface", "CaptionSurface", "ControlSurface", "HoverSurface", "SelectedSurface", "Line", "Ink", "Muted", "Accent", "OnAccent", "GlassSurface", "HeaderSurface", "AlternateSurface"]
     static func values(_ id: String) -> [String] {
         switch id {
-        case "oled": return ["#000000", "#000000", "#FF000000", "#FF000000", "#000000", "#000000", "#111111", "#181818", "#242424", "#F0F0F0", "#A0A0A0", "#C8F281", "#142015", "#FF000000", "#FF000000", "#00000000"]
-        case "light": return ["#F4F3F1", "#FFFFFF", "#E6FFFFFF", "#F2FFFFFF", "#F4F3F1", "#E7E6E3", "#DCDAD7", "#DAD6CF", "#D1CECA", "#191919", "#65615D", "#486129", "#FFFFFF", "#B3F4F3F1", "#D9E9E6E2", "#09101010"]
-        case "warm": return ["#171310", "#241E19", "#D91D1814", "#ED211B16", "#14110E", "#332B23", "#43382E", "#4A3E31", "#46392F", "#F5EBDE", "#B8AA98", "#E7B776", "#21170C", "#B3171310", "#80312620", "#09FFFFFF"]
-        default: return ["#0B0B0B", "#181818", "#D9111111", "#ED181818", "#080808", "#242424", "#303030", "#353535", "#303030", "#F0F0F0", "#A0A0A0", "#C8F281", "#142015", "#B30B0B0B", "#80202020", "#09FFFFFF"]
+        case "oled": return ["#000000", "#000000", "#FF000000", "#FF000000", "#000000", "#000000", "#111111", "#181818", "#242424", "#F0F0F0", "#A0A0A0", "#C8F281", "#142015", "#FF000000", "#FF000000", "#12FFFFFF"]
+        case "light": return ["#F4F3F1", "#FFFFFF", "#E6FFFFFF", "#F2FFFFFF", "#F4F3F1", "#E7E6E3", "#DCDAD7", "#DAD6CF", "#D1CECA", "#191919", "#65615D", "#486129", "#FFFFFF", "#B3F4F3F1", "#D9E9E6E2", "#10101010"]
+        case "warm": return ["#171310", "#241E19", "#D91D1814", "#ED211B16", "#14110E", "#332B23", "#43382E", "#4A3E31", "#46392F", "#F5EBDE", "#B8AA98", "#E7B776", "#21170C", "#B3171310", "#80312620", "#12FFFFFF"]
+        default: return ["#0B0B0B", "#181818", "#D9111111", "#ED181818", "#080808", "#242424", "#303030", "#353535", "#303030", "#F0F0F0", "#A0A0A0", "#C8F281", "#142015", "#B30B0B0B", "#80202020", "#12FFFFFF"]
         }
     }
     public static var themePath: String { Paths.file("theme.json") }
@@ -104,9 +104,9 @@ public enum Themes {
         let baseColors = base(id)
         let accent = RGBA(hex: appearance.accent ?? defaultAccent(id))!
         let playing = RGBA(hex: appearance.playingColor ?? appearance.accent ?? defaultAccent(id))!
-        let oledKeys: Set<String> = ["Canvas", "SidebarSurface", "PanelSurface", "PlayerSurface", "CaptionSurface", "Surface", "ControlSurface", "GlassSurface", "HeaderSurface", "LyricsSurface", "UpNextSurface", "AlbumTint", "AlternateSurface"]
+        let oledKeys: Set<String> = ["Canvas", "SidebarSurface", "PanelSurface", "PlayerSurface", "CaptionSurface", "Surface", "ControlSurface", "GlassSurface", "HeaderSurface", "LyricsSurface", "UpNextSurface", "AlbumTint"]
         func custom(_ key: String, _ fallback: RGBA) -> RGBA {
-            if id == "oled" && oledKeys.contains(key) { return key == "AlternateSurface" ? .clear : .black }
+            if id == "oled" && oledKeys.contains(key) { return .black }
             guard let text = appearance.colors[key], let c = RGBA(hex: text) else { return fallback }
             return c.with(alpha: fallback.a)
         }

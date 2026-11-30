@@ -20,10 +20,37 @@ let match = TrackQuery.compile("artist:\"Tiesto\" year:2000..2010 -format:mp3", 
 check(err.isEmpty, "query compiles")
 let probe = Track(); probe.artist = "Tiesto"; probe.codec = "flac"; probe.path = "/x.flac"; probe.fields = [MetadataField("Vorbis / DATE", "2004")]
 check(match(probe), "query matches")
+check(SearchText.contains("EGOIST", "egoist"), "egoist finds EGOIST")
+check(SearchText.contains("İSTANBUL", "istanbul"), "istanbul finds İSTANBUL")
+check(SearchText.contains("ılık", "ILIK") && SearchText.contains("IŞIK", "ışık"), "I/ı/İ/i fold together")
+check(!SearchText.contains("Tiësto", "tiesto"), "accents still must match (Windows parity)")
 check(ArtistCatalog.credits("AC/DC").map(\.profile) == ["AC/DC"], "AC/DC kept")
 check(ArtistCatalog.credits("Tiësto feat. Kirsty Hawkshaw").map(\.profile) == ["Tiësto"], "feature split")
 check(ArtistCatalog.credits("Above & Beyond & Zoë Johnston").map(\.profile) == ["Above & Beyond"], "compound artist")
 
+// Equalizer (EqualizerTests.cs essentials)
+do {
+    let boost = EqualizerProfile(enabled: true, preampDb: 0, bands: [EqualizerBand(.peak, 1000, 6, 1)])
+    let d = EqualizerDesign.create(boost, 48000)
+    check(abs(d.peakBoostDb - 6) < 0.05 && abs(d.effectivePreampDb + d.peakBoostDb) < 1e-9, "preamp lowered to cancel the peak boost")
+    check(abs(d.responseDb(1000)) < 0.05 && d.responseDb(100) < -5.5, "response: 0 dB at the boosted peak, preamp elsewhere")
+    check(!EqualizerProfile(enabled: true, preampDb: 0, bands: [EqualizerBand(.peak, 1000, 0, 1)]).changesSamples, "flat profile changes nothing")
+    check(!EqualizerProfile(enabled: false, preampDb: -6, bands: [EqualizerBand(.lowPass, 200, 0, 0.7)]).changesSamples, "disabled profile changes nothing")
+    check(Biquad.design(EqualizerBand(.peak, 30000, 6, 1), 44100) == nil, "band above Nyquist is skipped")
+    let file = "Preamp: -6.2 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2500 Hz Gain -3.4 dB Q 1.41\nFilter 3: OFF PK Fc 400 Hz Gain 2 dB Q 1\nFilter 4: ON XX Fc 400 Hz Gain 2 dB Q 1\n# comment"
+    let r = ParametricEqualizerFile.parse(file, name: "Test")
+    check(r.preset.bands.count == 2 && abs(r.preset.preampDb + 6.2) < 1e-9 && r.preset.bands[0].type == .lowShelf && r.warnings.count == 1, "AutoEQ ParametricEQ.txt import")
+    var prefs = EqualizerPreferences(); prefs.enabled = true; prefs.bands = r.preset.bands; prefs.presets = [r.preset]
+    let json = String(decoding: try PlayerJson.encoder.encode(prefs), as: UTF8.self)
+    check(json.contains("\"LowShelf\"") && json.contains("\"GainDb\"") && json.contains("\"Presets\""), "equalizer.json uses the Windows names")
+    let back = try PlayerJson.decoder.decode(EqualizerPreferences.self, from: Data(json.utf8))
+    check(back.bands == prefs.bands && back.enabled, "equalizer.json round-trips")
+    // A 300 Hz low-pass at 48 kHz must strongly attenuate a 5 kHz sine.
+    let lp = EqualizerChain(EqualizerDesign.create(EqualizerProfile(enabled: true, preampDb: 0, bands: [EqualizerBand(.lowPass, 300, 0, 0.707)]), 48000), channels: 1, from: nil)
+    var inE = 0.0, outE = 0.0
+    for i in 0..<48000 { let x = sin(2 * Double.pi * 5000 * Double(i) / 48000); let y = lp.process(x, 0); if i > 4800 { inE += x * x; outE += y * y } }
+    check(10 * log10(outE / inE) < -25, "low-pass chain attenuates 5 kHz")
+}
 if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--bio" {
     for lang in ["tr", "en"] {
         let bio = try await ArtistBiographyService.shared.get(CommandLine.arguments[2], lang)
@@ -38,6 +65,35 @@ if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--lyrics" {
     let doc = try await service.fetch(tracks[0])
     print(tracks[0].title, "|", tracks[0].artist, "→", doc?.source ?? "nil", "synced:", !(doc?.synced.isEmpty ?? true), "remoteId:", doc?.remoteId ?? 0)
     exit(doc?.synced.isEmpty == false ? 0 : 1)
+}
+if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--eq-play" {
+    // Measures the treble band of the output buffer (after the equalizer, as sent to the device).
+    let tracks = try await MetadataReader.readLibraryFile(CommandLine.arguments[2], covers: covers)
+    let engine = AudioEngine(); engine.volume = 0.05
+    try engine.play(tracks[0], start: 60, preferences: AudioPreferences(), deviceUID: nil)
+    func treble() async throws -> Double {
+        var sum = 0.0
+        for _ in 0..<8 {
+            try await Task.sleep(nanoseconds: 150_000_000)
+            let s = engine.scope.latest(4096)
+            if ProcessInfo.processInfo.environment["EQ_DEBUG"] != nil { print("written", engine.scope.written, "rate", s.rate, "peak", s.left.map { abs($0) }.max() ?? 0, "playing", engine.isPlaying, engine.position) }
+            let hp = EqualizerChain(EqualizerDesign.create(EqualizerProfile(enabled: true, preampDb: 0, bands: [EqualizerBand(.highPass, 3000, 0, 0.707)]), Int(s.rate)), channels: 1, from: nil)
+            for x in s.left { let y = hp.process(Double(x), 0); sum += y * y }
+        }
+        return sum
+    }
+    try await Task.sleep(nanoseconds: 800_000_000)
+    let before = try await treble()
+    engine.applyEqualizer(EqualizerProfile(enabled: true, preampDb: 0, bands: [EqualizerBand(.lowPass, 300, 0, 0.707)]))
+    try await Task.sleep(nanoseconds: 400_000_000)
+    let during = try await treble()
+    engine.applyEqualizer(.off)
+    try await Task.sleep(nanoseconds: 400_000_000)
+    let after = try await treble()
+    print(String(format: "treble energy: off %.3g → low-pass 300 Hz %.3g (%.1f dB) → off %.3g", before, during, 10 * log10(max(during, 1e-30) / max(before, 1e-30)), after))
+    print(engine.signal.split(separator: "\n").filter { $0.contains("Ekolayzır") }.first ?? "(no equalizer line after turning it off)")
+    engine.shutdown()
+    exit(before > 0 && during < before * 0.05 && after > before * 0.3 ? 0 : 1)
 }
 if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--play" {
     let tracks = try await MetadataReader.readLibraryFile(CommandLine.arguments[2], covers: covers)

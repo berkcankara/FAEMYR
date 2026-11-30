@@ -56,11 +56,22 @@ public final class LibraryStore: @unchecked Sendable {
             // Windows covers live in data\covers; relocate when the data folder was copied over.
             let name = windowsLastComponent(t.cover).lowercased()
             if !name.isEmpty, !t.cover.fileExists, let local = localCovers[name] { t.cover = local }
+            // Raw FFprobe output is most of the database; keep it on disk and read it on demand (0.10.54).
+            if !t.probeJson.isEmpty { t.probeJson = ""; t.probeDeferred = true }
             let key = t.path.lowercased()
             if let prior = tracks[key], prior.modified > t.modified { return }
             tracks[key] = t
         }
         return Array(tracks.values)
+    }
+
+    /// Stored FFprobe output for one track, read only when the raw data view or a fallback needs it.
+    public func probeJson(_ path: String) -> String {
+        var out = ""
+        try? query("SELECT COALESCE(json_extract(json,'$.ProbeJson'),'') FROM tracks WHERE path=?", bind: [path]) { stmt in
+            if let c = sqlite3_column_text(stmt, 0) { out = String(cString: c) }
+        }
+        return out
     }
 
     public func roots() -> [String] {
@@ -80,12 +91,14 @@ public final class LibraryStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         sqlite3_exec(db, "BEGIN", nil, nil, nil)
         var stmt: OpaquePointer?
-        sqlite3_prepare_v2(db, "INSERT INTO tracks VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET json=?2", -1, &stmt, nil)
+        // A track whose probe data was not loaded keeps the stored ProbeJson instead of erasing it.
+        sqlite3_prepare_v2(db, "INSERT INTO tracks VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET json=CASE WHEN ?3=1 THEN json_set(?2,'$.ProbeJson',COALESCE(json_extract(tracks.json,'$.ProbeJson'),'')) ELSE ?2 END", -1, &stmt, nil)
         for t in tracks {
             guard let data = try? PlayerJson.encoder.encode(t), let json = String(data: data, encoding: .utf8) else { continue }
             sqlite3_reset(stmt)
             sqlite3_bind_text(stmt, 1, t.path, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(stmt, 2, json, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_int(stmt, 3, t.probeDeferred && t.probeJson.isEmpty ? 1 : 0)
             sqlite3_step(stmt)
         }
         sqlite3_finalize(stmt)

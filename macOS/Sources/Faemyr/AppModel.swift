@@ -177,6 +177,8 @@ final class AppModel {
     @ObservationIgnored var timer: Timer?
     @ObservationIgnored var listeningTrack: Track?
     @ObservationIgnored var listened = 0.0
+    @ObservationIgnored var listenStarted = Date()
+    @ObservationIgnored let playLog = PlayLog(directory: Paths.data)
     @ObservationIgnored var lastListenPosition = 0.0
     @ObservationIgnored var listenCounted = false
     @ObservationIgnored var lastHistorySave = Date()
@@ -242,9 +244,10 @@ final class AppModel {
         if let o = s.order { order.restore(o) }
         shuffle = order.shuffle; repeatMode = order.repeat
         if let t = r.current { resumePrepared = true; resumeSeconds = r.seconds; position = r.seconds; duration = t.seconds; showDetails(t) }
-        view = ["albums", "artists", "tracks", "favorites", "playlists", "queue", "album", "artist", "playlist"].contains(s.view) ? s.view : "albums"
+        view = ["albums", "artists", "tracks", "favorites", "playlists", "queue", "stats", "album", "artist", "playlist"].contains(s.view) ? s.view : "albums"
         albumKey = s.albumKey; artistName = s.artistName; playlistId = s.playlistId; favoritesTab = s.favoritesTab; search = s.search
         smartViewIndex = s.smartViewIndex.clamped(0, smartPresets.count - 1)
+        restoreRadio(s.radioSeed)
         if view == "album" && !library.contains(where: { $0.albumKey == albumKey }) { view = "albums" }
         if view == "artist" && ArtistCatalog.resolveProfile(library, artistName) == nil { view = "artists" }
         if view == "playlist" && currentPlaylist == nil { view = "playlists" }
@@ -257,11 +260,13 @@ final class AppModel {
         s.seconds = isPlaying || isPaused ? audio.position : resumeSeconds
         s.view = view; s.albumKey = albumKey; s.artistName = artistName; s.playlistId = playlistId; s.search = search; s.favoritesTab = favoritesTab
         s.order = order.capture(); s.smartViewIndex = smartViewIndex
+        s.radioSeed = radio?.origin.path
         s.save()
     }
 
     func shutdown() {
-        saveSession(); listening.save(); playerPrefs.save(); panel.save()
+        finishListening(); listeningTrack = nil
+        saveSession(); saveListening(); playerPrefs.save(); panel.save()
         audio.shutdown()
         try? PlayerJson.write(Paths.file("queue.json"), queue.map(\.path))
         AudioEngine.trimCache()
@@ -426,7 +431,7 @@ final class AppModel {
         case .playlist(let id): playlistId = id; view = "playlist"; refresh()
         case .track(let t):
             // Plays the chosen track with all matching tracks as the queue.
-            rememberQueue(); queue = searchTrackMatches; queueIndex = queue.firstIndex { $0 === t } ?? 0; order.reset(queue.count, queueIndex)
+            stopRadio(); rememberQueue(); queue = searchTrackMatches; queueIndex = queue.firstIndex { $0 === t } ?? 0; order.reset(queue.count, queueIndex)
             Task { try? await play(t); if view == "queue" { refresh() } }
         }
     }
@@ -496,6 +501,10 @@ final class AppModel {
             pageTitle = tr("Sanatçılar"); sectionTitle = tr("Koleksiyonundaki sanatçılar")
             let artists = ArtistCatalog.cards(list), descending = albumSort.artistMode == .nameDescending
             artistRows = GallerySections.rows(descending ? artists.reversed() : artists, columns: ui.artistColumns, key: albumSort.groupByLetter ? { $0.name } : nil, descending: descending)
+        } else if view == "stats" {
+            refreshStatistics()
+            pageTitle = tr("Dinleme istatistikleri"); sectionTitle = tr("Dinleme özeti")
+            libraryStats = statsSummary.empty ? statsLabel(statsRange) : trn("{0} · {1} · {2:N0} dinleme", statsLabel(statsRange), Self.listeningTime(statsSummary.seconds), statsSummary.plays)
         } else if view == "playlists" {
             for p in playlists where p.smartQuery != nil { p.smartCount = PlaylistStore.resolve(p, library, listening).count }
             pageTitle = tr("Çalma listelerin"); sectionTitle = tr("Senin seçkin")
@@ -523,7 +532,7 @@ final class AppModel {
             discGrouped = albumSongs != nil && AlbumDiscs.multiple(albumSongs!)
             if isHero { for t in result { if ui.showWaveforms && waveforms[t.path] == nil { waveformQueue.enqueue(t, urgent: true) } } }
             pageTitle = favoriteTracks ? tr("Favoriler") : view == "queue" ? tr("Çalma kuyruğu") : view == "album" ? (albumSongs?.first?.album ?? tr("Albüm")) : view == "playlist" ? (currentPlaylist?.name ?? tr("Çalma listesi")) : tr("Tüm parçalar")
-            sectionTitle = view == "queue" ? "\(queue.count)" + tr(" parça sırada") : ""
+            sectionTitle = view == "queue" ? (radio != nil ? trn("Radyo · “{0}” ve benzerleri · {1} parça sırada", radio!.origin.title, queue.count) : "\(queue.count)" + tr(" parça sırada")) : ""
             if favoriteTracks && result.isEmpty { showEmpty(query.isEmpty ? tr("Henüz favori parça yok.") : tr("Parça bulunamadı."), tr("Bir parçanın yanındaki kalbe tıklayarak veya sağ tık menüsünden favorilerine ekleyebilirsin.")) }
             if view == "tracks" && result.isEmpty && !library.isEmpty { showEmpty(tr("Eşleşen parça yok."), tr("Aramanı veya yıldız filtresini değiştirebilirsin.")) }
             if view == "playlist" && result.isEmpty { showCollectionEmpty = true; emptyTitle = tr("Bu liste müziğini bekliyor."); emptyHint = tr("Albümlerde veya tüm parçalarda bir parçaya sağ tıkla; “Çalma listesine ekle” menüsünden bu listeyi seç.") }
@@ -562,9 +571,97 @@ final class AppModel {
 
     // MARK: Playback
 
-    // Filled in by the Browse and radio steps.
+    // Filled in by the Browse step.
     func browseTracks() -> [Track] { library }
-    func stopRadio() {}
+
+    // MARK: Local radio (StatisticsView.cs radio part)
+
+    final class RadioSession { let origin: Track; var history: [Track] = []; var filling = false; init(_ o: Track) { origin = o } }
+    @ObservationIgnored var radio: RadioSession? { didSet { radioOn = radio != nil } }
+    @ObservationIgnored var radioPending: RadioSession?
+    var radioOn = false
+    static let radioAhead = 4, radioBatch = 8
+    var radioTitle: String { radio?.origin.title ?? "" }
+
+    func pickRadio(current: Track, origin: Track, recent: [Track], count: Int, excludeQueue: Bool) async -> [Track] {
+        let snapshot = library, history = listening.all
+        var exclude = Set(recent.map { $0.path.lowercased() })
+        if excludeQueue { for t in queue { exclude.insert(t.path.lowercased()) } }
+        let seed = UInt64.random(in: 1...UInt64.max), now = Date()
+        return await Task.detached {
+            var rng = SeededRandom(seed: seed)
+            return LocalRadio.pick(library: snapshot, current: current, origin: origin, recent: recent, exclude: exclude, history: history, count: count, random: &rng, now: now)
+        }.value
+    }
+    /// Builds the radio queue from `seed`; plays it unless the seed is the track already playing.
+    func startRadio(_ seed: Track) async {
+        guard libraryReady else { return }
+        let origin = library.first { $0.path.caseInsensitiveCompare(seed.path) == .orderedSame } ?? seed
+        let session = RadioSession(origin); radioPending = session
+        status = trn("Radyo hazırlanıyor · “{0}”", origin.title)
+        let picks = await pickRadio(current: origin, origin: origin, recent: [], count: Self.radioBatch, excludeQueue: false)
+        guard radioPending === session else { return }
+        radioPending = nil
+        if picks.isEmpty { status = tr("Radyo için arşivde benzer parça bulunamadı."); return }
+        session.history.append(origin); status = trn("Radyo · “{0}” ile benzer parçalar çalacak.", origin.title)
+        let continuing = now != nil && now!.path.caseInsensitiveCompare(origin.path) == .orderedSame && (audio.isPlaying || audio.isPaused)
+            && queue.indices.contains(queueIndex) && queue[queueIndex].path.caseInsensitiveCompare(now!.path) == .orderedSame
+        rememberQueue(); radio = session
+        if continuing { let head = queue[queueIndex]; queue = [head] + picks; queueIndex = 0; order.reset(queue.count, 0); updateNextTrack(); if view == "queue" { refresh() }; saveSession(); return }
+        queue = [origin] + picks; queueIndex = 0; order.reset(queue.count, 0)
+        try? await play(origin)
+        updateNextTrack(); if view == "queue" { refresh() }; saveSession()
+    }
+    /// Keeps at least four tracks ahead of the playing one while radio is on.
+    func maintainRadio() {
+        guard let session = radio, let now else { return }
+        if session.history.last.map({ $0.path.caseInsensitiveCompare(now.path) != .orderedSame }) ?? true { session.history.append(now); if session.history.count > 200 { session.history.removeFirst() } }
+        guard !session.filling, queueIndex >= 0, queue.count - 1 - queueIndex < Self.radioAhead else { return }
+        session.filling = true
+        Task {
+            let picks = await pickRadio(current: now, origin: session.origin, recent: Array(session.history.suffix(30)), count: Self.radioBatch, excludeQueue: true)
+            session.filling = false
+            guard radio === session, !picks.isEmpty else { return }
+            queue.append(contentsOf: picks); order.reset(queue.count, queueIndex)
+            updateNextTrack(); if view == "queue" { refresh() }; saveSession()
+        }
+    }
+    func stopRadio() { guard radio != nil || radioPending != nil else { return }; radio = nil; radioPending = nil }
+    /// The queue page's Radio button: stops a running radio (the queue stays), or starts from the playing / selected track.
+    func toggleRadio() {
+        if radio != nil { stopRadio(); status = tr("Radyo durduruldu; kuyruk olduğu gibi kaldı."); if view == "queue" { refresh() }; saveSession(); return }
+        let selected = library.first { selectedPaths.contains($0.path) }
+        if let seed = now ?? selected { Task { await startRadio(seed) } }
+    }
+    func albumRadioSeed(_ key: String) -> Track? {
+        AlbumDiscs.order(library.filter { $0.albumKey == key }).max { (listening.stats($0.path)?.playCount ?? 0) < (listening.stats($1.path)?.playCount ?? 0) }
+    }
+    func restoreRadio(_ seed: String?) {
+        guard let seed, let t = library.first(where: { $0.path.caseInsensitiveCompare(seed) == .orderedSame }) else { return }
+        let session = RadioSession(t); session.history.append(t); radio = session
+    }
+
+    // MARK: Listening statistics page
+
+    var statsRange: StatsRange = .allTime
+    var statsSummary = ListeningSummary()
+    var statsYears: [Int] = []
+    func refreshStatistics() {
+        let log = playLog.allEvents, now = Date()
+        statsYears = ListeningStatistics.years(log, now: now)
+        if case .year(let y) = statsRange, !statsYears.contains(y) { statsRange = .allTime }
+        statsSummary = ListeningStatistics.compute(library: library, totals: listening.all, log: log, range: statsRange, now: now)
+    }
+    func statsLabel(_ r: StatsRange) -> String { switch r { case .allTime: return tr("Tüm zamanlar"); case .last30Days: return tr("Son 30 gün"); case .year(let y): return String(y) } }
+    static func listeningTime(_ seconds: Double) -> String {
+        let total = Int(max(0, seconds)); let h = total / 3600, m = (total % 3600) / 60
+        return h >= 1 ? trn("{0:N0} sa {1} dk", h, m) : trn("{0} dk", Int((max(0, seconds) / 60).rounded()))
+    }
+    func playFromStatistics(_ tracks: [Track], _ t: Track) async {
+        guard !tracks.isEmpty else { return }
+        rememberQueue(); stopRadio(); queue = tracks; queueIndex = tracks.firstIndex { $0 === t } ?? 0; order.reset(queue.count, queueIndex)
+        try? await play(t)
+    }
 
     /// PagePlay.cs: the tracks the page's shuffle Play button plays.
     func pagePlayTracks() -> [Track] {
@@ -586,7 +683,7 @@ final class AppModel {
         if view == "queue" { refresh() }
     }
     func startFromView(_ t: Track) async {
-        if view != "queue" { rememberQueue(); queue = trackRows }
+        if view != "queue" { stopRadio(); rememberQueue(); queue = trackRows }
         queueIndex = queue.firstIndex { $0 === t } ?? queue.firstIndex { $0.path == t.path } ?? 0
         order.reset(queue.count, queueIndex)
         try? await play(t)
@@ -738,9 +835,10 @@ final class AppModel {
         queueIndex = current.flatMap { c in queue.firstIndex { $0 === c } } ?? -1
         order.reset(queue.count, queueIndex); audio.cancelPreload(); refresh(); saveSession()
     }
-    func clearQueue() { rememberQueue(); queue.removeAll(); queueIndex = -1; order.reset(0, -1); audio.cancelPreload(); status = tr("Kuyruk temizlendi."); refresh(); saveSession() }
+    func clearQueue() { stopRadio(); rememberQueue(); queue.removeAll(); queueIndex = -1; order.reset(0, -1); audio.cancelPreload(); status = tr("Kuyruk temizlendi."); refresh(); saveSession() }
     func undoQueue() {
         guard let (q, i) = queueUndo.popLast() else { return }
+        stopRadio()
         queue = q; queueIndex = i
         if let now, let j = queue.firstIndex(where: { $0.path == now.path }) { queueIndex = j }
         order.reset(queue.count, queueIndex); audio.cancelPreload(); refresh(); saveSession()
@@ -748,7 +846,20 @@ final class AppModel {
 
     // MARK: Listening history
 
-    func beginListening(_ t: Track) { listeningTrack = t; listened = 0; listenCounted = false; lastListenPosition = audio.position; _ = listening.get(t) }
+    /// Each listening session becomes one line in the local play log (listening-log.jsonl). On a crossfade the
+    /// incoming track becomes current at the handover, so the outgoing listen closes there with the seconds actually
+    /// heard while playing (paused or skipped time never counts) and the incoming one counts from its own start.
+    func beginListening(_ t: Track) {
+        finishListening()
+        listeningTrack = t; listened = 0; listenCounted = false; listenStarted = Date(); lastListenPosition = audio.position; _ = listening.get(t)
+        maintainRadio()
+    }
+    /// Sessions shorter than a second (a skipped track) are not recorded.
+    func finishListening() {
+        if let t = listeningTrack, listened >= 1 { playLog.add(.from(t, started: listenStarted, seconds: listened, counted: listenCounted)) }
+        listened = 0
+    }
+    func saveListening() { listening.save(); try? playLog.save() }
     func updateListening() {
         if let t = listeningTrack, audio.isPlaying {
             let pos = audio.position, delta = pos - lastListenPosition; lastListenPosition = pos
@@ -758,7 +869,7 @@ final class AppModel {
                 listening.add(t, delta, counted: counted); listenCounted = listenCounted || counted
             }
         }
-        if Date().timeIntervalSince(lastHistorySave) >= 30 { listening.save(); lastHistorySave = Date(); saveSession() }
+        if Date().timeIntervalSince(lastHistorySave) >= 30 { saveListening(); lastHistorySave = Date(); saveSession() }
     }
 
     // MARK: Details / lyrics

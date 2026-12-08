@@ -185,6 +185,39 @@ do {
     check(sum.plays == 1 && abs(sum.seconds - 180) < 0.01 && sum.topArtists.first?.name == "Above & Beyond", "30-day summary counts plays and seconds; compound artist stays whole")
     try? FileManager.default.removeItem(atPath: dir)
 }
+// Local radio scoring (ListeningStatsTests.cs radio part), seeded and offline.
+do {
+    func track(_ i: Int, artist: String, genre: String, year: Int, album: String) -> Track {
+        let t = Track(); t.path = "/r/\(i).flac"; t.title = "T\(i)"; t.artist = artist; t.albumArtist = artist; t.album = album; t.seconds = 200
+        t.fields = [MetadataField("Vorbis / GENRE", genre), MetadataField("Vorbis / DATE", "\(year)")]; return t
+    }
+    let seed = track(0, artist: "A", genre: "Trance", year: 2004, album: "S")
+    let same = track(1, artist: "B", genre: "Trance", year: 2005, album: "X")
+    let far = track(2, artist: "C", genre: "Jazz", year: 1960, album: "Y")
+    let ps = LocalRadio.describe(seed)
+    check(LocalRadio.similarity(ps, LocalRadio.describe(same)) > LocalRadio.similarity(ps, LocalRadio.describe(far)), "radio: shared genre and close year score higher")
+    let liked = track(3, artist: "D", genre: "Trance", year: 2004, album: "Z"); liked.rating = 5; liked.isFavorite = true
+    let disliked = track(4, artist: "E", genre: "Trance", year: 2004, album: "W"); disliked.rating = 1
+    let now = Date()
+    check(LocalRadio.affinity(liked, plays: 5, lastPlayed: nil, artistPlays: 0, now: now) > LocalRadio.affinity(disliked, plays: 5, lastPlayed: nil, artistPlays: 0, now: now), "radio: favourite 5-star rises, 1-star sinks")
+    check(LocalRadio.affinity(same, plays: 3, lastPlayed: now.addingTimeInterval(-3600), artistPlays: 0, now: now) < LocalRadio.affinity(same, plays: 3, lastPlayed: now.addingTimeInterval(-5 * 3600), artistPlays: 0, now: now) - 5, "radio: heard in the last three hours is held back")
+    var lib: [Track] = [seed]
+    for i in 1...60 { lib.append(track(i, artist: "Artist \(i % 6)", genre: i % 3 == 0 ? "Jazz" : "Trance", year: 2000 + i % 10, album: "Album \(i % 12)")) }
+    var r1 = SeededRandom(seed: 42), r2 = SeededRandom(seed: 42)
+    let a = LocalRadio.pick(library: lib, current: seed, origin: seed, recent: [], exclude: [lib[5].path.lowercased()], history: [:], count: 8, random: &r1, now: now, available: { _ in true })
+    let b = LocalRadio.pick(library: lib, current: seed, origin: seed, recent: [], exclude: [lib[5].path.lowercased()], history: [:], count: 8, random: &r2, now: now, available: { _ in true })
+    check(a.count == 8 && a.map(\.path) == b.map(\.path), "radio: 8 picks, reproducible with the same seed")
+    check(!a.contains { $0 === seed || $0 === lib[5] }, "radio: current and excluded tracks are skipped")
+    var spaced = true
+    for i in 0..<a.count { let window = a[max(0, i - 3)..<i].map(\.artist); if window.contains(a[i].artist) { spaced = false } }
+    check(spaced, "radio: an artist does not repeat within three tracks")
+    var big: [Track] = []
+    for i in 0..<20000 { big.append(track(i, artist: "Artist \(i % 900)", genre: ["Trance", "House", "Rock", "Jazz"][i % 4], year: 1970 + i % 50, album: "Album \(i % 2000)")) }
+    var r3 = SeededRandom(seed: 7); let t0 = Date()
+    let batch = LocalRadio.pick(library: big, current: big[0], origin: big[0], recent: [], exclude: [], history: [:], count: 8, random: &r3, now: now, available: { _ in true })
+    let elapsed = Date().timeIntervalSince(t0)
+    check(batch.count == 8 && elapsed < 3, "radio: 20,000-track batch in \(String(format: "%.2f", elapsed)) s")
+}
 // Album quality tiers (AlbumQualityTests.cs essentials)
 do {
     func t(_ codec: String, _ bits: Int, _ rate: Int) -> Track { let x = Track(); x.codec = codec; x.bits = bits; x.sampleRate = rate; x.path = "/a." + codec; return x }

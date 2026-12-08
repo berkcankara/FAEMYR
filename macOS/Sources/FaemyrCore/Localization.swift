@@ -59,3 +59,15 @@ public func trf(_ template: String, _ values: CustomStringConvertible...) -> Str
     }
     return out
 }
+
+/// String.Format-style keys ("{0}", "{0:N0}", "{1}") from en.json: the whole key is translated, then the
+/// numbered holes are filled; ":N0" formats with grouping in the UI culture.
+public func trn(_ key: String, _ values: Any...) -> String {
+    var out = L.t(key)
+    for (i, v) in values.enumerated() {
+        let n: String
+        if let d = v as? Int { n = numberText(d) } else if let d = v as? Double { n = numberText(Int(d.rounded())) } else { n = "\(v)" }
+        out = out.replacingOccurrences(of: "{\(i):N0}", with: n).replacingOccurrences(of: "{\(i)}", with: v is String ? v as! String : n)
+    }
+    return out
+}

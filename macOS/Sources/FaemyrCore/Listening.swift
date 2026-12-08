@@ -59,7 +59,7 @@ public final class PlayLog {
     }
 }
 
-public enum StatsRange: Equatable { case allTime, year(Int), last30Days }
+public enum StatsRange: Hashable { case allTime, year(Int), last30Days }
 public struct RankedTrack { public let track: Track?; public let path, title, artist, albumKey: String; public let plays: Int; public let seconds: Double }
 public struct RankedAlbum { public let key, title, artist: String; public let sample: Track?; public let plays: Int; public let seconds: Double; public let inLibrary: Bool }
 public struct RankedArtist { public let name: String; public let sample: Track?; public let plays: Int; public let seconds: Double; public let inLibrary: Bool }
@@ -71,6 +71,7 @@ public struct ListeningSummary {
     public var months: [Double]?
     public var logStarted: Date?
     public var empty: Bool { plays == 0 && seconds < 1 }
+    public init() {}
 }
 
 public enum ListeningStatistics {

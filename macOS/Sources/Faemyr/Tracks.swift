@@ -262,6 +262,7 @@ struct TrackMenu: View {
         let sel = selection
         Button(sel.count > 1 ? tr("Seçili ") + "\(sel.count)" + tr(" parçayı sıraya ekle") : tr("Sıraya ekle")) { model.enqueue(sel, next: false) }
         Button(tr("Hemen sonra çal")) { model.enqueue(sel, next: true) }
+        if let first = sel.first { Button(tr("Bu parçadan radyo başlat")) { Task { await model.startRadio(first) } } }
         if model.view == "album" || model.view == "playlist" {
             Button(tr(model.view == "album" ? "Albümün tamamını hemen sonra çal" : "Listenin tamamını hemen sonra çal")) { model.enqueue(model.trackRows, next: true) }
         }

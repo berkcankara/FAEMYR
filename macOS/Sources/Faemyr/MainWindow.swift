@@ -200,7 +200,7 @@ struct Sidebar: View {
     @Environment(\.theme) var theme
     var activeKey: String {
         // The settings window is modeless: keep highlighting the page that is open behind it (0.10.54).
-        switch model.view { case "artists", "artist": return "artists"; case "tracks": return "tracks"; case "favorites": return "favorites"; case "playlists", "playlist": return "playlists"; case "queue": return "queue"; default: return "albums" }
+        switch model.view { case "artists", "artist": return "artists"; case "tracks": return "tracks"; case "favorites": return "favorites"; case "playlists", "playlist": return "playlists"; case "queue": return "queue"; case "stats": return "stats"; default: return "albums" }
     }
     var body: some View {
         let side = ((theme.ui.sidebarWidth - 156) / 2).clamped(12, 22)
@@ -208,7 +208,7 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(tr("KOLEKSİYON")).font(theme.font(10)).foregroundStyle(theme.muted).padding(.bottom, 16)
-                    ForEach([("albums", "album", "Albümler"), ("artists", "artist", "Sanatçılar"), ("tracks", "music", "Tüm parçalar"), ("favorites", "heart", "Favoriler"), ("playlists", "playlist", "Çalma listeleri"), ("queue", "queue", "Çalma kuyruğu")], id: \.0) { key, icon, title in
+                    ForEach([("albums", "album", "Albümler"), ("artists", "artist", "Sanatçılar"), ("tracks", "music", "Tüm parçalar"), ("favorites", "heart", "Favoriler"), ("playlists", "playlist", "Çalma listeleri"), ("queue", "queue", "Çalma kuyruğu"), ("stats", "stats", "İstatistikler")], id: \.0) { key, icon, title in
                         if !theme.ui.hiddenNavigation.contains(key) {
                             NavButton(icon: icon, title: tr(title), active: activeKey == key) { model.navigate(key) }
                                 .padding(.bottom, theme.ui.navigationGap)

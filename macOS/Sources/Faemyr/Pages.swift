@@ -129,6 +129,7 @@ struct MainContent: View {
         case "favorites" where model.favoritesTab == "albums": AlbumGallery()
         case "artists": ArtistGallery()
         case "playlists": PlaylistGallery()
+        case "stats": StatisticsView()
         default: TrackTable()
         }
     }
@@ -268,6 +269,10 @@ struct CollectionToolbar: View {
                     }
                     Spacer(minLength: 12)
                     if v == "queue" {
+                        Button { model.toggleRadio() } label: { HStack(spacing: 6) { Icon(name: "radio", size: 16, color: model.radioOn ? theme.onAccent : theme.ink); Text(model.radioOn ? tr("Radyoyu durdur") : tr("Radyo")) } }
+                            .buttonStyle(FButtonStyle(background: model.radioOn ? theme.accent : theme.control, foreground: model.radioOn ? theme.onAccent : theme.ink))
+                            .disabled(!model.radioOn && model.now == nil && model.selectedPaths.isEmpty)
+                            .help(model.radioOn ? trn("Radyo açık · “{0}” ile başladı. Sıra bitmeden arşivden benzer parçalar eklenir.", model.radioTitle) : tr("Çalan parçadan radyo başlat: arşivindeki benzer parçalar tür, dönem, sanatçı ve dinleme geçmişine göre kesintisiz çalar."))
                         Button(tr("Geri al")) { model.undoQueue() }.buttonStyle(FButtonStyle()).disabled(model.queueUndo.isEmpty).help(tr("Kuyruk değişikliğini geri al · Ctrl+Z"))
                     }
                     if v == "playlists" {
@@ -378,6 +383,7 @@ struct AlbumCardView: View {
         .contextMenu {
             Button(tr(model.favorites.isAlbumFavorite(card.key) ? "Favorilerden çıkar" : "Favorile")) { model.toggleAlbumFavorite(card.key) }
             Button(tr("Hemen sonra çal")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == card.key }), next: true) }
+            Button(tr("Bu albümden radyo başlat")) { if let seed = model.albumRadioSeed(card.key) { Task { await model.startRadio(seed) } } }
             Button(tr("Sıraya ekle")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == card.key }), next: false) }
             Button(tr("Hemen sonra çal")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == card.key }), next: true) }
         }

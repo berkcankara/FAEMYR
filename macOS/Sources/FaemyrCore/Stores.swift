@@ -281,7 +281,8 @@ public struct PlayerSession: Codable {
     public var selectedPath: String?
     public var order: PlaybackOrderState?
     public var smartViewIndex = 0
-    enum CodingKeys: String, CodingKey { case version = "Version", queue = "Queue", queueIndex = "QueueIndex", trackPath = "TrackPath", seconds = "Seconds", view = "View", albumKey = "AlbumKey", artistName = "ArtistName", playlistId = "PlaylistId", search = "Search", favoritesTab = "FavoritesTab", selectedPath = "SelectedPath", order = "Order", smartViewIndex = "SmartViewIndex" }
+    public var radioSeed: String?
+    enum CodingKeys: String, CodingKey { case radioSeed = "RadioSeed", version = "Version", queue = "Queue", queueIndex = "QueueIndex", trackPath = "TrackPath", seconds = "Seconds", view = "View", albumKey = "AlbumKey", artistName = "ArtistName", playlistId = "PlaylistId", search = "Search", favoritesTab = "FavoritesTab", selectedPath = "SelectedPath", order = "Order", smartViewIndex = "SmartViewIndex" }
     public init() {}
     public static var path: String { Paths.file("session.json") }
     public static func load() -> PlayerSession? { guard let s = PlayerJson.read(PlayerSession.self, path), s.version == 1 else { return nil }; return s }

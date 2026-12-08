@@ -632,9 +632,10 @@ do {
     let next = try UpdateChecker.choose(planned, current: "0.10.54", allowPrerelease: true, arch: "arm64")
     check(UpdateChecker.parse("macos-v0.10.55-preview") == [0, 10, 55] && next?.tag == "macos-v0.10.55-preview" && next?.version == "0.10.55"
           && next?.assetName == "Faemyr-macOS-arm64-0.10.55.zip", "update: \"macos-v0.10.55-preview\" reads as 0.10.55 and is offered; Windows v0.10.56 without a mac asset is ignored")
-    // Installed 0.10.54 builds carry this matcher: a Windows-style name would never reach them, so the mac name stays.
+    // build.sh writes Faemyr-macOS-<arch>-<version>.zip and the matcher needs "-macOS-<arch>-": the two must agree.
+    // (No released build carries the updater yet, so a rename would change build.sh, matcher and this test together.)
     let renamed = try JSONSerialization.data(withJSONObject: [release("macos-v0.10.55-preview", pre: true, [asset("Faemyr-0.10.55-macOS-arm64.zip"), sums])] as [[String: Any]])
-    check(try UpdateChecker.choose(renamed, current: "0.10.54", allowPrerelease: true, arch: "arm64") == nil, "update: the asset name must keep \"-macOS-<arch>-\" (\"Faemyr-0.10.55-macOS-arm64.zip\" is not matched by released builds)")
+    check(try UpdateChecker.choose(renamed, current: "0.10.54", allowPrerelease: true, arch: "arm64") == nil, "update: the matcher and build.sh agree on \"-macOS-<arch>-\" (a Windows-style \"Faemyr-0.10.55-macOS-arm64.zip\" is not matched)")
     check(UpdateChecker.parse("macos-v0.10.54-preview") == [0, 10, 54] && UpdateChecker.parse("v1.2") == [1, 2, 0] && UpdateChecker.parse("preview") == nil, "update: tag versions parse")
     check((try? UpdateChecker.choose(Data("{\"message\":\"rate limited\"}".utf8), current: "0.10.54", allowPrerelease: true)) == nil, "update: an error object is refused")
 

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct LyricLine: Hashable { public let seconds: Double; public let text: String }
+public struct LyricLine: Hashable { public let seconds: Double; public let text: String; public init(seconds: Double, text: String) { self.seconds = seconds; self.text = text } }
 
 public struct LyricsDocument: Codable {
     public var version = 1

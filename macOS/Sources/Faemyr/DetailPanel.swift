@@ -224,9 +224,15 @@ struct PlayerBar: View {
 
 struct ModuleBox: ViewModifier {
     @Environment(\.theme) var theme
+    @Environment(\.fullscreenGlass) var glass
+    @Environment(AppModel.self) var model
     func body(content: Content) -> some View {
         let frames = theme.ui.playerFrames
-        content.accentPanel(frames ? theme.c("ModulePlayerSurface") : theme.c("PlayerSurface"), rim: theme.c("PlayerFrameAccent"), radius: theme.panelRadius, plain: !frames)
+        if glass {
+            content.modifier(GlassModule(light: model.themeId == "light"))
+        } else {
+            content.accentPanel(frames ? theme.c("ModulePlayerSurface") : theme.c("PlayerSurface"), rim: theme.c("PlayerFrameAccent"), radius: theme.panelRadius, plain: !frames)
+        }
     }
 }
 

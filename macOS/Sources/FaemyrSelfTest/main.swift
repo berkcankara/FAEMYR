@@ -2,8 +2,21 @@ import Foundation
 import FaemyrCore
 import AVFoundation
 import CryptoKit
+typealias MallocLogger = @convention(c) (UInt32, UInt, UInt, UInt, UInt, UInt32) -> Void
+nonisolated(unsafe) var mallocCallCount: Int64 = 0
+#if DEBUG
+let isDebugBuild = true
+#else
+let isDebugBuild = false
+#endif
 
 // Command-line checks for the portable core. Usage: FaemyrSelfTest <audio-or-cue files...>
+// Never run against the real data folder: anything that reaches Paths.data lands in a fresh temp folder.
+if !DevRunGuard.isTemporary(ProcessInfo.processInfo.environment["FAEMYR_DATA_DIRECTORY"] ?? "") {
+    let isolated = NSTemporaryDirectory() + "faemyr-selftest-data-" + UUID().uuidString
+    try? FileManager.default.createDirectory(atPath: isolated, withIntermediateDirectories: true)
+    setenv("FAEMYR_DATA_DIRECTORY", isolated, 1)
+}
 let covers = NSTemporaryDirectory() + "faemyr-selftest-covers"
 var failures = 0
 func check(_ ok: Bool, _ what: String) { if !ok { failures += 1; print("FAIL:", what) } else { print("ok:", what) } }
@@ -85,7 +98,7 @@ do {
     final class Rig {
         let engine = AVAudioEngine(); let a = AVAudioPlayerNode(), b = AVAudioPlayerNode()
         let ga = AVAudioUnitEQ(numberOfBands: 0), gb = AVAudioUnitEQ(numberOfBands: 0)
-        let fa = SampleFader(), fb = SampleFader(), eq = EqualizerProcessor(), out = OutputGain()
+        let fa = SampleFader(), fb = SampleFader(), eq = EqualizerProcessor(), out = OutputGain(), scope = ScopeBuffer()
         let tap = AVAudioUnitEQ(numberOfBands: 0)   // stands in for the output unit that hosts the processor
         init(_ fmt: AVAudioFormat) throws {
             for n in [a, b, ga, gb, tap] as [AVAudioNode] { engine.attach(n) }
@@ -100,7 +113,9 @@ do {
             AudioUnitAddRenderNotify(tap.audioUnit, { ref, flags, _, _, frames, data in
                 guard flags.pointee.contains(.unitRenderAction_PostRender), let data else { return noErr }
                 let me = Unmanaged<Rig>.fromOpaque(ref).takeUnretainedValue(); let abl = UnsafeMutableAudioBufferListPointer(data)
-                me.eq.process(abl, frames: Int(frames)); me.out.process(abl, frames: Int(frames)); return noErr
+                me.eq.process(abl, frames: Int(frames)); me.out.process(abl, frames: Int(frames))
+                me.scope.capture(abl, frames: Int(frames), rate: 48000)   // the visualizers' read-only copy, as in AudioEngine
+                return noErr
             }, ctx)
             try engine.start()
         }
@@ -128,6 +143,32 @@ do {
     var identical = true
     for i in 0..<72000 { for c in 0..<2 { let src = i < 48000 ? x.floatChannelData![c][i] : y.floatChannelData![c][i - 48000]; if o[c][i] != src { identical = false } } }
     check(identical, "offline render: same-album tracks gapless and bit-identical with EQ/crossfeed off")
+    // 1b. The same render with the fullscreen visualizer running: it reads the scope copy on its own
+    //     thread while the graph renders. The graph gains no node and the output stays bit-identical.
+    do {
+        let rigV = try Rig(fmt); rigV.eq.publish(nil)
+        let nodesBefore = rigV.engine.attachedNodes.count
+        let worker = VisualizerWorker(screenWidth: 1920, screenHeight: 1080, seed: 7); worker.start()
+        let l = UnsafeMutablePointer<Float>.allocate(capacity: 4096), r = UnsafeMutablePointer<Float>.allocate(capacity: 4096)
+        defer { l.deallocate(); r.deallocate() }
+        let reading = DispatchSemaphore(value: 0); var keepReading = true; let gate = NSLock()
+        Thread {
+            while gate.withLock({ keepReading }) {
+                let got = rigV.scope.copyLatest(into: l, r, count: 1920)
+                worker.submit(l, r, count: got.count, channels: 2, rate: Int(got.rate), dt: 1.0 / 120); usleep(2000)
+            }
+            reading.signal()
+        }.start()
+        rigV.a.scheduleBuffer(x); rigV.a.scheduleBuffer(y); rigV.a.play()
+        let ov = try rigV.render(72000)
+        gate.withLock { keepReading = false }; reading.wait(); _ = worker.waitIdle(milliseconds: 500)
+        let drawn = worker.framesRendered; worker.stop()
+        var same = true
+        for i in 0..<72000 { for c in 0..<2 { let src = i < 48000 ? x.floatChannelData![c][i] : y.floatChannelData![c][i - 48000]; if ov[c][i] != src { same = false } } }
+        check(same, "visualizer running: offline render still bit-identical (visualizer drew \(drawn) frames from the scope copy)")
+        check(rigV.scope.written > 0, "visualizer running: the scope copy is filled from the post-processing signal (\(rigV.scope.written) frames; blocks are skipped, never waited for, while a reader holds the lock)")
+        check(rigV.engine.attachedNodes.count == nodesBefore, "visualizer adds no node to the audio graph (\(nodesBefore) nodes before and after)")
+    }
     // 2. Flat or disabled EQ adds nothing to the path.
     check(!EqualizerProfile(enabled: true, preampDb: 0, bands: [EqualizerBand(.peak, 1000, 0, 1)]).changesSamples(channels: 2), "flat EQ is not inserted")
     // 3. Crossfade: both sides DC 0.5 → output stays 0.5 (equal gain); with the incoming side silent the fade-out
@@ -779,6 +820,19 @@ do {
     check(missEn.isEmpty && untranslated.isEmpty, "settings: every row has an English title and is found by it" + (missEn.isEmpty && untranslated.isEmpty ? "" : " — " + (missEn + untranslated).joined(separator: ",")))
     check(Paths.resource("en", "json")?.lastPathComponent == "en.json" && L.inEnglish("Genel") == "General" && L.inEnglish("Görünüm") == "Appearance",
           "localization: en.json (Windows table) and en-macos.json both load")
+    do {
+        let tmp = NSTemporaryDirectory() + "x"
+        let home = NSHomeDirectory() + "/Library/Application Support/Faemyr"
+        check(DevRunGuard.isTemporary(Paths.data), "self-test: data folder is a temp folder (" + Paths.data + ")")
+        check(DevRunGuard.refusal(arguments: ["Faemyr"], environment: [:]) == nil, "dev guard: a normal launch is allowed")
+        check(DevRunGuard.refusal(arguments: ["Faemyr", "--view", "verify-settings"], environment: ["FAEMYR_DATA_DIRECTORY": tmp]) != nil, "dev guard: --view without --snapshot is refused")
+        check(DevRunGuard.refusal(arguments: ["Faemyr", "--snapshot", "o.png"], environment: [:]) != nil
+              && DevRunGuard.refusal(arguments: ["Faemyr", "--snapshot", "o.png"], environment: ["FAEMYR_DATA_DIRECTORY": home]) != nil
+              && DevRunGuard.refusal(arguments: ["Faemyr", "--snapshot", "o.png"], environment: ["FAEMYR_DATA_DIRECTORY": "/tmp/../Users"]) != nil
+              && DevRunGuard.refusal(arguments: ["Faemyr", "--snapshot", "o.png"], environment: ["FAEMYR_DATA_DIRECTORY": "/tmp"]) != nil, "dev guard: snapshots refuse the real, missing or non-temp data folder")
+        check(DevRunGuard.refusal(arguments: ["Faemyr", "--snapshot", "o.png", "--view", "settings"], environment: ["FAEMYR_DATA_DIRECTORY": tmp]) == nil
+              && DevRunGuard.refusal(arguments: ["Faemyr", "--snapshot", "--view"], environment: ["FAEMYR_DATA_DIRECTORY": tmp]) != nil, "dev guard: a well-formed snapshot run is allowed, a missing output path is not")
+    }
     // Every visible Turkish text of the page (category, group, summary, details) has an English form.
     let turkishLetters = "çğıöşüÇĞİÖŞÜ".unicodeScalars
     let sameInEnglish: Set<String> = ["Scrobbling", "Last.fm", "ListenBrainz", "Crossfade", "ReplayGain", "Hog Mode", "AirPlay", "FFmpeg"]
@@ -835,6 +889,160 @@ if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--eq-play" {
     engine.shutdown()
     exit(before > 0 && during < before * 0.05 && after > before * 0.3 ? 0 : 1)
 }
+// Fullscreen visualizer (FeedbackVisualizer.cs, VisualizerRateGovernor.cs, VisualizerWorker.cs).
+// Everything here renders offscreen from synthetic music; no audio device and no window is involved.
+do {
+    let rate = 48000, perFrame = 800   // 60 fps worth of samples
+    let total = rate * 12
+    let sigL = UnsafeMutablePointer<Float>.allocate(capacity: total), sigR = UnsafeMutablePointer<Float>.allocate(capacity: total)
+    defer { sigL.deallocate(); sigR.deallocate() }
+    var noise: UInt32 = 12345
+    for i in 0..<total {
+        let t = Double(i) / Double(rate), beatT = t.truncatingRemainder(dividingBy: 0.5)
+        let kick = beatT < 0.12 ? sin(2 * .pi * (55 + 90 * (0.12 - beatT)) * beatT) * exp(-beatT * 22) : 0
+        noise = noise &* 1664525 &+ 1013904223
+        let hat = (Double(noise >> 8) / Double(1 << 24) - 0.5) * (t.truncatingRemainder(dividingBy: 0.25) < 0.03 ? 0.35 : 0.04)
+        let pad = 0.18 * sin(2 * .pi * 440 * t) + 0.1 * sin(2 * .pi * 660 * t + sin(t))
+        sigL[i] = Float(0.75 * kick + hat + pad); sigR[i] = Float(0.75 * kick - hat + pad * 0.9)
+    }
+    let zeros = UnsafeMutablePointer<Float>.allocate(capacity: 4096); zeros.initialize(repeating: 0, count: 4096); defer { zeros.deallocate() }
+    func cpuSeconds() -> Double { var ts = timespec(); clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts); return Double(ts.tv_sec) + Double(ts.tv_nsec) / 1e9 }
+    func wall() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+    func mallocBlocks() -> Int { var st = malloc_statistics_t(); malloc_zone_statistics(nil, &st); return Int(st.blocks_in_use) }
+    /// Every malloc call in the process while `body` runs, including ones freed again (the system's
+    /// malloc_logger hook, which Instruments uses); nil if the hook cannot be found.
+    func mallocCalls(_ body: () -> Void) -> Int? {
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "malloc_logger") else { body(); return nil }
+        let slot = sym.assumingMemoryBound(to: Optional<MallocLogger>.self)
+        guard slot.pointee == nil else { body(); return nil }
+        mallocCallCount = 0
+        slot.pointee = { type, _, _, _, _, _ in if type & 2 != 0 { OSAtomicIncrement64(&mallocCallCount) } }
+        body()
+        slot.pointee = nil
+        return Int(mallocCallCount)
+    }
+
+    #if DEBUG
+    let vw = 320, vh = 180   // unoptimized builds are ~30× slower; the release self-test measures the real size
+    #else
+    let vw = 960, vh = 540
+    #endif
+    check(VisualizerScene.all.count == 8 && Set(VisualizerScene.all.map(\.name)).count == 8, "visualizer: eight distinct scenes")
+    // Every scene follows the music: it lights up while playing and settles to black within 4 s of silence.
+    var report: [String] = [], silentOK = true, litOK = true
+    var worstMs = 0.0, cpuTotal = 0.0, wallTotal = 0.0, frames = 0
+    for (index, scene) in VisualizerScene.all.enumerated() {
+        let v = FeedbackVisualizer(width: vw, height: vh, seed: 3); v.autoAdvance = false; v.select(index); v.parallelism = 1
+        for f in 0..<90 { v.render(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, sampleRate: rate, dt: 1.0 / 60) }   // blend in
+        let c0 = cpuSeconds(), w0 = wall(); var sum = 0.0
+        for f in 90..<330 {
+            let b = wall(); v.render(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, sampleRate: rate, dt: 1.0 / 60); let ms = (wall() - b) * 1000
+            sum += ms; worstMs = max(worstMs, ms)
+        }
+        cpuTotal += cpuSeconds() - c0; wallTotal += wall() - w0; frames += 240
+        let lit = v.meanBrightness(); if lit < 0.01 { litOK = false }
+        var quiet = 0
+        while !v.settled && quiet < 300 { v.render(zeros, zeros, count: 0, channels: 2, sampleRate: rate, dt: 1.0 / 60); quiet += 1 }
+        let dark = v.meanBrightness(); if dark > 0.004 || !v.settled || quiet > 240 { silentOK = false }
+        report.append(String(format: "%@ %.2f ms lit %.3f → %.4f", scene.name, sum / 240, lit, dark))
+    }
+    print("  visualizer \(vw)×\(vh), one thread: " + report.joined(separator: " · "))
+    let avgMs = wallTotal / Double(frames) * 1000, cpuPerFrame = cpuTotal / Double(frames) * 1000
+    let cores = Double(ProcessInfo.processInfo.activeProcessorCount)
+    print(String(format: "  visualizer timing: average %.2f ms/frame, worst %.2f ms, CPU %.2f ms/frame → %.1f%% of one core at 60 fps, %.1f%% at 120 fps (%.0f cores: %.1f%% of the Mac at 120 fps)",
+                 avgMs, worstMs, cpuPerFrame, cpuPerFrame * 6, cpuPerFrame * 12, cores, cpuPerFrame * 12 / cores))
+    check(litOK, "visualizer: every scene draws the music (mean brightness above 1% while playing)")
+    check(silentOK, "visualizer: every scene is black when it reports settled, within 4 s of silence (the display link can stop)")
+    // At 120 fps the rate governor draws with more threads (half the cores, at most 6); measure that too.
+    let fastThreads = (ProcessInfo.processInfo.activeProcessorCount / 2).clamped(1, 6)
+    var fastMs = 0.0, fastCpu = 0.0
+    do {
+        let v = FeedbackVisualizer(width: vw, height: vh, seed: 3); v.parallelism = fastThreads
+        for f in 0..<60 { v.render(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, sampleRate: rate, dt: 1.0 / 120) }
+        let c0 = cpuSeconds(), w0 = wall()
+        for f in 60..<540 { v.render(sigL + f * perFrame / 2, sigR + f * perFrame / 2, count: 1920, channels: 2, sampleRate: rate, dt: 1.0 / 120) }
+        fastMs = (wall() - w0) / 480 * 1000; fastCpu = (cpuSeconds() - c0) / 480 * 1000
+    }
+    print(String(format: "  visualizer at 120 fps with %d threads: %.2f ms/frame wall, %.2f ms CPU → %.1f%% of the Mac", fastThreads, fastMs, fastCpu, fastCpu * 120 / 10 / cores))
+    #if DEBUG
+    print("  (debug build: frame-time limits not checked; run the release self-test for timing)")
+    #else
+    // The governor's own rule (frame under 70% of its turn): 60 fps on one thread, 120 fps with its threads.
+    check(avgMs < 1000.0 / 60 * 0.7, String(format: "visualizer: 960×540 at 60 fps on one thread (%.2f ms average, limit 11.7)", avgMs))
+    check(fastMs < 1000.0 / 120 * 0.7, String(format: "visualizer: 960×540 at 120 fps with %d threads (%.2f ms average, limit 5.83)", fastThreads, fastMs))
+    #endif
+
+    // No allocation per frame, on one thread and on several.
+    for threads in [1, 3] {
+        let v = FeedbackVisualizer(width: vw, height: vh, seed: 5); v.parallelism = threads; v.sceneSeconds = 0.5
+        for f in 0..<30 { v.render(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, sampleRate: rate, dt: 1.0 / 60) }
+        let before = mallocBlocks()
+        let calls = mallocCalls { for f in 30..<330 { v.render(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, sampleRate: rate, dt: 1.0 / 60) } }
+        let after = mallocBlocks()
+        // Unoptimized builds box temporaries on the heap; the shipped (release) build is what is checked.
+        check(isDebugBuild || (calls != nil && calls! <= 2 && after - before <= 2),
+              (isDebugBuild ? "(debug build, not checked) " : "") + "visualizer: no allocation per frame with \(threads) thread(s) (300 frames incl. scene changes: \(calls.map(String.init) ?? "?") malloc calls, blocks in use \(before) → \(after))")
+    }
+    do {
+        let v = FeedbackVisualizer(width: 640, height: 360, seed: 9); v.autoAdvance = false
+        var changed: [Int] = []; v.sceneChanged = { changed.append($0) }
+        let first = v.sceneIndex; v.selectNext(); v.selectPrevious(); v.select(first + 8)
+        check(changed == [(first + 1) % 8, first] && v.sceneIndex == first, "visualizer: next/previous wrap around and report the scene")
+        var beats = 0; let beat = VisualizerBeat()
+        for f in 0..<600 { let a = FullscreenAura.bands(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, sampleRate: rate); if beat.step(a.bass, (a.bass + a.mid + a.treble) / 3, 1.0 / 60) { beats += 1 } }
+        check((16...22).contains(beats), "visualizer: kicks at 120 bpm give one beat each (\(beats) in 10 s)")
+    }
+
+    // Rate governor: a 120 Hz ProMotion display starts near 60 fps, rises to 120 when frames are cheap,
+    // steps back down under load, and stays at 60 when the cap is 60 (battery).
+    do {
+        func run(_ g: VisualizerRateGovernor, refresh: Double, maxFps: Double, frameMs: Double, cpu: Double, seconds: Double) -> [Int] {
+            var path: [Int] = [], t = 0.0
+            while t < seconds { let s = g.stride > 0 ? g.stride : 2; let dt = refresh * Double(s) / 1000; if g.update(refresh: refresh, maxFps: maxFps, frameMs: frameMs, missRate: 0, cpuShare: cpu, dt: dt) { path.append(g.stride) }; t += dt }
+            return path
+        }
+        let g = VisualizerRateGovernor(processors: 10)
+        let up = run(g, refresh: 1000.0 / 120, maxFps: 170, frameMs: 2.5, cpu: 0.03, seconds: 12)
+        check(up == [2, 1] && abs(g.fps - 120) < 0.5, "rate governor: 120 Hz display starts at 60 fps and rises to 120 (\(up))")
+        let down = run(g, refresh: 1000.0 / 120, maxFps: 170, frameMs: 7.5, cpu: 0.03, seconds: 6)
+        check(down == [2] && abs(g.fps - 60) < 0.5, "rate governor: slow frames step back to 60 fps (\(down))")
+        let battery = VisualizerRateGovernor(processors: 10)
+        let capped = run(battery, refresh: 1000.0 / 120, maxFps: 60, frameMs: 1.5, cpu: 0.02, seconds: 12)
+        check(capped == [2] && abs(battery.fps - 60) < 0.5, "rate governor: a 60 fps cap holds 60 on a 120 Hz display (\(capped))")
+        let sixty = VisualizerRateGovernor(processors: 10)
+        let plain = run(sixty, refresh: 1000.0 / 60, maxFps: 170, frameMs: 1.5, cpu: 0.02, seconds: 8)
+        check(plain == [1] && abs(sixty.fps - 60) < 0.5, "rate governor: a 60 Hz display draws every refresh (\(plain))")
+        check(VisualizerFramePacer.strideFor(refreshMs: 1000.0 / 165, targetMs: 1000.0 / 60) == 3 && VisualizerFramePacer.strideFor(refreshMs: 1000.0 / 120, targetMs: 1000.0 / 60) == 2, "frame pacer: 165 Hz → every 3rd, 120 Hz → every 2nd refresh")
+    }
+
+    // Worker: frames are drawn on its thread and copied out on request; scene steps arrive in order.
+    do {
+        let worker = VisualizerWorker(screenWidth: 1512, screenHeight: 982, seed: 11)
+        let size = worker.maximumSize
+        let surface = UnsafeMutableRawPointer.allocate(byteCount: size.width * size.height * 4, alignment: 64); defer { surface.deallocate() }
+        worker.start()
+        for f in 0..<40 { worker.submit(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, rate: rate, dt: 1.0 / 60); _ = worker.waitIdle(milliseconds: 3000) }
+        let first = worker.sceneIndex; worker.next(); worker.submit(sigL, sigR, count: 1920, channels: 2, rate: rate, dt: 1.0 / 60); _ = worker.waitIdle(milliseconds: 3000)
+        let shown = worker.present(into: surface, bytesPerRow: size.width * 4, capacityWidth: size.width, capacityHeight: size.height)
+        let again = worker.present(into: surface, bytesPerRow: size.width * 4, capacityWidth: size.width, capacityHeight: size.height)
+        check(worker.framesRendered >= 41 && shown != nil && again == nil && worker.sceneIndex == (first + 1) % 8 && size.width <= 960,
+              "visualizer worker: renders off the main thread, hands each frame over once, steps scenes (\(worker.framesRendered) frames, \(shown.map { "\($0.width)×\($0.height)" } ?? "none"))")
+        // The display link's turn (hand over samples, copy the finished frame out) allocates nothing either,
+        // on the main thread or the worker's, unless the worker changes its resolution.
+        var sizes = Set<Int>(), late = 0
+        let calls = mallocCalls {
+            for f in 0..<120 {
+                worker.submit(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, rate: rate, dt: 1.0 / 60); _ = worker.waitIdle(milliseconds: 3000)
+                if let s = worker.present(into: surface, bytesPerRow: size.width * 4, capacityWidth: size.width, capacityHeight: size.height) { sizes.insert(s.width) } else { late += 1 }
+                worker.reportTurn(missed: false)
+            }
+        }
+        check(isDebugBuild || (calls != nil && (calls! <= 2 || sizes.count > 1)),
+              (isDebugBuild ? "(debug build, not checked) " : "") + "visualizer worker: no allocation per frame on either thread (120 turns: \(calls.map(String.init) ?? "?") malloc calls, widths \(sizes.sorted()), \(late) not ready)")
+        worker.stop()
+    }
+}
+
 if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--play" {
     let tracks = try await MetadataReader.readLibraryFile(CommandLine.arguments[2], covers: covers)
     let engine = AudioEngine(); engine.volume = 0.05

@@ -18,6 +18,14 @@ struct FullscreenPlayer: View {
     @Local private var lastPointer: CGPoint?
     @Local private var viewHeight: CGFloat = 0
     @Local private var lyricsFrame = CGRect.zero
+    /// The pointer has rested (the cursor is hidden); over the visualizer the top buttons leave with it.
+    @Local private var cursorIdle = false
+    @Local private var visualizer = VisualizerHandle()
+    @Local private var sceneName = ""
+    @Local private var sceneTrigger = 0
+    @Local private var titleTrigger = 0
+    @Local private var titlePath: String?
+    @Local private var keys: Any?
     let idle = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -29,18 +37,56 @@ struct FullscreenPlayer: View {
             let bodyHeight = max(180, height - 74 - playerHeight - 32)
             let size = (min(bodyHeight - 200 * theme.ui.fontScale / 100, (showLyrics ? width * 0.39 : width * 0.60) - 80)).clamped(140, 580)
             let lyricScale = (width / 1500).clamped(1.1, 1.45) * 1.35
+            let vizOn = model.ui.fullscreenVisualizer, glass = model.ui.fullscreenGlass
+            let vizLyrics = vizOn && model.ui.fullscreenVisualizerLyrics && model.now != nil
+            // Over the visualizer the top buttons leave with the cursor; otherwise they follow the player.
+            let topVisible = vizOn ? !cursorIdle : controlsVisible
             ZStack {
-                FullscreenBackdrop(cover: model.coverPath(t), coverCenter: coverCenter)
+                if !vizOn { FullscreenBackdrop(cover: model.coverPath(t), coverCenter: coverCenter).transition(.opacity) }
+                if vizOn {
+                    VisualizerSurface(playing: model.isPlaying, onScene: sceneChanged, hostRef: { visualizer.host = $0 })
+                        .transition(.opacity)
+                    visualizerTitle(t).allowsHitTesting(false)
+                    Text(sceneName).font(theme.font(15)).foregroundStyle(.white).shadow(color: .black.opacity(0.8), radius: 5)
+                        .keyframeAnimator(initialValue: 0.0, trigger: sceneTrigger) { c, v in c.opacity(v) } keyframes: { _ in
+                            LinearKeyframe(0.9, duration: 0.4); LinearKeyframe(0.9, duration: 1.6); LinearKeyframe(0, duration: 1)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(EdgeInsets(top: 30, leading: 36, bottom: 0, trailing: 0)).allowsHitTesting(false)
+                }
                 VStack(spacing: 0) {
                     HStack {
                         Spacer()
-                        Button { withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.36)) { model.fullscreenLyrics.toggle() } } label: { Icon(name: "lyrics", size: 24, color: showLyrics ? theme.accent : theme.muted) }
-                            .buttonStyle(TransportStyle(size: 44)).help(tr("Şarkı sözlerini göster / gizle"))
+                        HStack(spacing: 0) {
+                        Button { toggleVisualizer() } label: { Icon(name: "visualizer", size: 24, color: vizOn ? theme.accent : theme.muted) }
+                            .buttonStyle(TransportStyle(size: 44)).padding(.trailing, 12)
+                            .help(vizOn ? tr("Kapak ve şarkı sözlerine dön") : tr("Görselleştiriciyi göster") + " · " + tr("Sahne: tıkla veya ← →"))
+                            .accessibilityLabel(vizOn ? tr("Kapak ve şarkı sözlerine dön") : tr("Görselleştiriciyi göster"))
+                        Button { toggleGlass() } label: { Icon(name: "glass", size: 24, color: glass ? theme.accent : theme.muted) }
+                            .buttonStyle(TransportStyle(size: 44)).padding(.trailing, 12)
+                            .help(glass ? tr("Klasik tam ekran görünümüne geç") : tr("Cam görünümüne geç"))
+                            .accessibilityLabel(glass ? tr("Klasik tam ekran görünümüne geç") : tr("Cam görünümüne geç")).accessibilityValue(glass ? tr("Cam") : tr("Klasik"))
+                        Button { toggleLyrics() } label: { Icon(name: "lyrics", size: 24, color: (vizOn ? vizLyrics : showLyrics) ? theme.accent : theme.muted) }
+                            .buttonStyle(TransportStyle(size: 44))
+                            .help(vizOn ? (model.ui.fullscreenVisualizerLyrics ? tr("Yandaki şarkı sözlerini gizle") : tr("Şarkı sözlerini görselleştiricinin yanında göster")) : tr("Şarkı sözlerini göster / gizle"))
                         Button { model.fullscreen = false } label: { Icon(name: "fullscreen-exit", size: 24, color: theme.ink) }
                             .buttonStyle(TransportStyle(size: 44)).padding(.leading, 12).help(tr("Tam ekrandan çık (Esc / F11)"))
+                        }
+                        // Over the visualizer the buttons sit on glass so they stay visible on any scene.
+                        .padding(vizOn ? 5 : 0)
+                        .modifier(TopButtonsGlass(on: vizOn, light: model.themeId == "light"))
                     }
-                    .padding(.horizontal, 32).padding(.vertical, 12).frame(height: 74)
-                    .opacity(controlsVisible ? 1 : 0)
+                    .padding(.horizontal, vizOn ? 27 : 32).padding(.vertical, vizOn ? 7 : 12).frame(height: 74)
+                    .opacity(topVisible ? 1 : 0).allowsHitTesting(topVisible)
+                    .animation(.easeInOut(duration: topVisible ? 0.18 : 0.42), value: topVisible)
+                    ZStack {
+                    if vizLyrics {
+                        FrostedLyrics(fontSize: theme.ui.lyricsFontSize * lyricScale, content: lyricsContent(lyricScale))
+                            .frame(width: (width * 0.36).clamped(360, 640), height: bodyHeight)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(EdgeInsets(top: 8, leading: 36, bottom: 24, trailing: 36))
+                            .transition(.opacity)
+                    }
                     HStack(spacing: 0) {
                         VStack(spacing: 0) {
                             ZStack {
@@ -74,19 +120,7 @@ struct FullscreenPlayer: View {
                         .frame(maxWidth: .infinity)
                         .padding(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 24))
                         if showLyrics {
-                            Group {
-                                if !model.lyricLines.isEmpty {
-                                    LyricsLines(fontSize: theme.ui.lyricsFontSize * lyricScale, fullscreen: true)
-                                } else if let doc = model.lyricsDocument {
-                                    ScrollView { Text(doc.instrumental ? tr("Bu kayıt enstrümantal olarak işaretlenmiş.") : doc.plain).font(theme.font((theme.ui.lyricsFontSize - 1) * lyricScale)).foregroundStyle(theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 120) }
-                                        .scrollIndicators(.never)
-                                } else {
-                                    VStack(alignment: .leading, spacing: 16) {
-                                        Text(model.lyricsStatus).font(theme.font(16)).foregroundStyle(theme.muted)
-                                        Button(tr("Şarkı sözlerini bul")) { model.fetchLyrics() }.buttonStyle(FButtonStyle()).disabled(model.lyricsBusy)
-                                    }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                                }
-                            }
+                            lyricsContent(lyricScale)
                             .frame(maxWidth: .infinity, maxHeight: bodyHeight)
                             .padding(EdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 16))
                             .offset(y: controlsVisible ? 0 : centerShift(lyricsFrame, focusCenter: lyricsFrame.midY, height: height))
@@ -100,7 +134,11 @@ struct FullscreenPlayer: View {
                     }
                     .padding(EdgeInsets(top: 8, leading: 36, bottom: 24, trailing: 36))
                     .frame(maxWidth: 1800, maxHeight: .infinity)
+                    .opacity(vizOn ? 0 : 1).allowsHitTesting(!vizOn)
+                    }
+                    .frame(maxHeight: .infinity)
                     PlayerBar(fullscreen: true)
+                        .environment(\.fullscreenGlass, glass).environment(\.fullscreenGlassBright, vizOn)
                         .frame(height: playerHeight)
                         .offset(y: controlsVisible ? 0 : playerHeight + 20)
                         .opacity(controlsVisible ? 1 : 0)
@@ -118,22 +156,104 @@ struct FullscreenPlayer: View {
             guard case .active(let p) = phase else { return }
             defer { lastPointer = p }
             guard let last = lastPointer, hypot(p.x - last.x, p.y - last.y) > 2 else { return }
-            lastMove = Date()
+            lastMove = Date(); if cursorIdle { cursorIdle = false }
             let hotzone = (theme.ui.playerHeight + 40).clamped(160, 240) + 20
             if !controlsVisible && p.y >= viewHeight - hotzone { withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.32)) { controlsVisible = true } }
         }
         .onReceive(idle) { _ in
-            // FullscreenControlsAutoHide.cs: hide after 3 s without pointer movement while playing.
-            if controlsVisible && model.isPlaying && Date().timeIntervalSince(lastMove) > 3 { withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.32)) { controlsVisible = false } }
-            if !controlsVisible { NSCursor.setHiddenUntilMouseMoves(true) }
+            // FullscreenControlsAutoHide.cs: after 3 s without pointer movement while playing the cursor
+            // hides; the classic style also slides the player away, the glass style keeps it on screen.
+            let resting = model.isPlaying && Date().timeIntervalSince(lastMove) > 3
+            if resting && !cursorIdle { cursorIdle = true }
+            if resting && controlsVisible && !model.ui.fullscreenGlass { withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.32)) { controlsVisible = false } }
+            if cursorIdle || !controlsVisible { NSCursor.setHiddenUntilMouseMoves(true) }
         }
         .onAppear { if ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_FS_HIDDEN"] != nil { controlsVisible = false } }
+        .onAppear { installKeys() }
+        .onDisappear { if let keys { NSEvent.removeMonitor(keys) }; keys = nil }
+        .onChange(of: (model.now ?? model.inspected)?.path) { if model.ui.fullscreenVisualizer { showTitle() } }
         .onAppear { if let w = NSApp.keyWindow, !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) } }
         .onDisappear { if let w = NSApp.windows.first(where: { $0.styleMask.contains(.fullScreen) && $0.identifier?.rawValue != "mini" }) { w.toggleFullScreen(nil) } }
     }
 }
 
+struct TopButtonsGlass: ViewModifier {
+    let on: Bool, light: Bool
+    func body(content: Content) -> some View {
+        if on { content.modifier(GlassModule(light: light)).environment(\.fullscreenGlassBright, true) } else { content }
+    }
+}
+
 extension FullscreenPlayer {
+    @ViewBuilder func lyricsContent(_ lyricScale: Double) -> some View {
+        if !model.lyricLines.isEmpty {
+            LyricsLines(fontSize: theme.ui.lyricsFontSize * lyricScale, fullscreen: true)
+        } else if let doc = model.lyricsDocument {
+            ScrollView { Text(doc.instrumental ? tr("Bu kayıt enstrümantal olarak işaretlenmiş.") : doc.plain).font(theme.font((theme.ui.lyricsFontSize - 1) * lyricScale)).foregroundStyle(theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 120) }
+                .scrollIndicators(.never)
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(model.lyricsStatus).font(theme.font(16)).foregroundStyle(theme.muted)
+                Button(tr("Şarkı sözlerini bul")) { model.fetchLyrics() }.buttonStyle(FButtonStyle()).disabled(model.lyricsBusy)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+    }
+
+    /// The track appears in the middle over the visualizer, then fades away (5.6 s), as in classic visualizers.
+    func visualizerTitle(_ t: Track?) -> some View {
+        VStack(spacing: 10) {
+            Text(t?.title ?? "").font(theme.font(46, .bold)).multilineTextAlignment(.center)
+            Text(t?.artist ?? "").font(theme.font(22)).foregroundStyle(.white.opacity(0.88)).multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.white).frame(maxWidth: 1100).shadow(color: .black.opacity(0.75), radius: 9)
+        .keyframeAnimator(initialValue: TitleFade(), trigger: titleTrigger) { c, v in c.opacity(v.opacity).offset(y: v.y) } keyframes: { _ in
+            KeyframeTrack(\.opacity) { CubicKeyframe(1, duration: 0.7); LinearKeyframe(1, duration: 3.5); CubicKeyframe(0, duration: 1.4) }
+            KeyframeTrack(\.y) { LinearKeyframe(-10, duration: 5.6) }
+        }
+    }
+    func showTitle() {
+        let path = (model.now ?? model.inspected)?.path
+        guard path != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        titlePath = path; titleTrigger += 1
+    }
+    func sceneChanged(_ index: Int) {
+        guard VisualizerScene.all.indices.contains(index), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        sceneName = tr(VisualizerScene.all[index].name); sceneTrigger += 1
+    }
+
+    func toggleVisualizer() {
+        let on = !model.ui.fullscreenVisualizer
+        withAnimation(.easeInOut(duration: on ? 0.5 : 0.4)) { model.rememberFullscreen { $0.fullscreenVisualizer = on } }
+        if on { showTitle() }
+    }
+    func toggleGlass() {
+        let glass = !model.ui.fullscreenGlass
+        withAnimation(.easeInOut(duration: 0.3)) {
+            model.rememberFullscreen { $0.fullscreenStyle = glass ? "glass" : "classic" }
+            // The glass style keeps the player on screen.
+            if glass { controlsVisible = true }
+        }
+    }
+    func toggleLyrics() {
+        withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.32)) {
+            if model.ui.fullscreenVisualizer { let on = !model.ui.fullscreenVisualizerLyrics; model.rememberFullscreen { $0.fullscreenVisualizerLyrics = on } }
+            else { model.fullscreenLyrics.toggle() }
+        }
+    }
+    /// ← and → change the scene while the visualizer is shown; any key brings the top buttons back.
+    func installKeys() {
+        guard keys == nil else { return }
+        let handle = visualizer
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] e in
+            lastMove = Date(); if cursorIdle { cursorIdle = false }
+            guard model.fullscreen, model.ui.fullscreenVisualizer, let host = handle.host,
+                  e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, e.keyCode == 123 || e.keyCode == 124,
+                  !(e.window?.firstResponder is NSText) else { return e }
+            if e.keyCode == 124 { host.next() } else { host.previous() }
+            return nil
+        }
+    }
+
     /// Offset that puts `focusCenter` on the screen's vertical center, clamped so `content` stays 24 pt
     /// inside the top and bottom edges (FullscreenCenterOffset).
     func centerShift(_ content: CGRect, focusCenter: CGFloat, height: CGFloat) -> CGFloat {

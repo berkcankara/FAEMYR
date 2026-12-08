@@ -92,6 +92,10 @@ NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
     if e.keyCode == 53, let w = NSApp.keyWindow, w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
     return e
 }
+if let reason = DevRunGuard.refusal(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment) {
+    FileHandle.standardError.write(Data(("Faemyr: " + reason + "\n").utf8))
+    exit(2)
+}
 if !MainActor.assumeIsolated({ Snapshot.runIfRequested() }) {
     // A restore chosen in Settings → Bakım replaces data files before anything reads them.
     DataBackup.applyPendingRestore()

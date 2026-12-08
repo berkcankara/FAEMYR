@@ -35,6 +35,32 @@ public final class ScopeBuffer: @unchecked Sendable {
         total &+= count
         os_unfair_lock_unlock(lock)
     }
+    /// Copies the post-processing output of one render cycle. Called from the output unit's post-render
+    /// notify: it reads the buffers and never writes them, so the signal is untouched; it never blocks
+    /// (try-lock) and never allocates (interleaved input is split through a stack buffer).
+    public func capture(_ abl: UnsafeMutableAudioBufferListPointer, frames n: Int, rate: Double) {
+        guard abl.count > 0, n > 0, let l = abl[0].mData?.assumingMemoryBound(to: Float.self) else { return }
+        if abl.count >= 2, let r = abl[1].mData?.assumingMemoryBound(to: Float.self) {
+            push(l, r, n, rate: rate)
+        } else if abl[0].mNumberChannels >= 2 {
+            let ch = Int(abl[0].mNumberChannels)
+            withUnsafeTemporaryAllocation(of: Float.self, capacity: n * 2) { buf in
+                for i in 0..<n { buf[i] = l[i * ch]; buf[n + i] = l[i * ch + 1] }
+                push(buf.baseAddress!, buf.baseAddress! + n, n, rate: rate)
+            }
+        } else { push(l, l, n, rate: rate) }
+    }
+    /// Copies the newest `count` frames (oldest first) into caller-owned storage without allocating.
+    /// Returns how many frames were copied and the sample rate they were played at.
+    @discardableResult public func copyLatest(into l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, count: Int) -> (count: Int, rate: Double, total: Int) {
+        let n = max(0, min(count, capacity))
+        os_unfair_lock_lock(lock)
+        var p = (write - n + capacity) & (capacity - 1)
+        for i in 0..<n { l[i] = left[p]; r[i] = right[p]; p = (p + 1) & (capacity - 1) }
+        let sr = rate, t = total
+        os_unfair_lock_unlock(lock)
+        return (n, sr, t)
+    }
     public func reset() {
         os_unfair_lock_lock(lock); left.update(repeating: 0, count: capacity); right.update(repeating: 0, count: capacity); total = 0; os_unfair_lock_unlock(lock)
     }
@@ -442,18 +468,11 @@ public final class AudioEngine: @unchecked Sendable {
             let abl = UnsafeMutableAudioBufferListPointer(data)
             guard abl.count > 0, let l = abl[0].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let n = Int(frames)
+            _ = l
             me.equalizer.process(abl, frames: n)
             me.outputGain.process(abl, frames: n)
-            if abl.count >= 2, let r = abl[1].mData?.assumingMemoryBound(to: Float.self) {
-                me.scope.push(l, r, n, rate: me.outputRate)
-            } else if abl[0].mNumberChannels >= 2 {
-                // Interleaved: deinterleave into a small stack buffer.
-                let ch = Int(abl[0].mNumberChannels)
-                withUnsafeTemporaryAllocation(of: Float.self, capacity: n * 2) { buf in
-                    for i in 0..<n { buf[i] = l[i * ch]; buf[n + i] = l[i * ch + 1] }
-                    me.scope.push(buf.baseAddress!, buf.baseAddress! + n, n, rate: me.outputRate)
-                }
-            } else { me.scope.push(l, l, n, rate: me.outputRate) }
+            // Read-only copy for the visualizers, after the last processing stage.
+            me.scope.capture(abl, frames: n, rate: me.outputRate)
             return noErr
         }, ctx)
     }

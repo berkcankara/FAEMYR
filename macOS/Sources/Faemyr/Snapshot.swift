@@ -5,9 +5,12 @@ import FaemyrCore
 /// Development aid: `Faemyr --snapshot out.png [--view albums|album|artists|artist|tracks|queue|fullscreen|settings] [--play] [--size 1440x900]`
 /// renders the real window offscreen and writes a PNG, then exits. No screen-recording permission needed.
 @MainActor enum Snapshot {
+    /// True while an offscreen snapshot is being rendered (views that need a live display draw a still).
+    static var running = false
     static func runIfRequested() -> Bool {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { return false }
+        running = true
         let out = args[i + 1]
         func value(_ k: String) -> String? { args.firstIndex(of: k).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
         let view = value("--view") ?? "albums"
@@ -35,7 +38,15 @@ import FaemyrCore
             switch view {
             case "album": if let k = model.library.first?.albumKey { model.openAlbum(k) }
             case "artist": if let a = model.library.first?.artist { model.openArtist(a) }
-            case "fullscreen": model.fullscreen = true
+            case "fullscreen":
+                model.fullscreen = true
+                // A made-up track with timed lines (nothing is read or played) for the lyrics layouts.
+                if ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_LYRICS"] != nil {
+                    let t = Track(); t.path = "/snapshot/track.flac"; t.title = "Gece Yarısı Treni"; t.artist = "Örnek Sanatçı"
+                    model.now = t
+                    model.lyricLines = ["Işıklar akar camda", "Şehir uyurken biz yoldayız", "Bir şarkı kalır geriye", "Rüzgâr taşır sesimizi", "Sabaha kadar sürer bu yol"].enumerated().map { LyricLine(seconds: Double($0.offset * 4), text: $0.element) }
+                    model.lyricActive = 1
+                }
             case "settings", "tageditor", "taghistory", "coversearch": break
             default: model.navigate(view)
             }

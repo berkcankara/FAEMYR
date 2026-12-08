@@ -22,6 +22,13 @@ public final class FullscreenAura {
     /// Second-order filters per channel: bass below 150 Hz, mid 250 Hz–2.5 kHz, treble above 3 kHz.
     public static func bands(_ left: [Float], _ right: [Float], channels: Int, sampleRate: Int) -> AuraBands {
         let count = channels > 1 ? min(left.count, right.count) : left.count
+        return left.withUnsafeBufferPointer { l in right.withUnsafeBufferPointer { r in
+            guard let lp = l.baseAddress else { return AuraBands() }
+            return bands(lp, r.baseAddress ?? lp, count: count, channels: channels, sampleRate: sampleRate)
+        } }
+    }
+    /// Same analysis on raw sample pointers; allocates nothing, so the visualizer can call it every frame.
+    public static func bands(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>, count: Int, channels: Int, sampleRate: Int) -> AuraBands {
         guard count > 0, sampleRate >= 8000 else { return AuraBands() }
         func filter(_ t: EqualizerBandType, _ f: Double) -> Biquad { Biquad.design(EqualizerBand(t, f, 0, 0.5.squareRoot()), sampleRate) ?? Biquad(1, 0, 0, 0, 0) }
         let lowPass = filter(.lowPass, 150), midHigh = filter(.highPass, 250), midLow = filter(.lowPass, 2500), highPass = filter(.highPass, 3000)

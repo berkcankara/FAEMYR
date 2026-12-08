@@ -144,3 +144,35 @@ public enum SearchText {
     }
     public static func contains(_ text: String, _ query: String) -> Bool { containsFolded(text, fold(query)) }
 }
+
+/// Development runs (snapshots, settings checks) must never open the full app on the real data
+/// folder: a missing `--snapshot` would otherwise start a normal session on the user's library.
+public enum DevRunGuard {
+    public static let devFlags: Set<String> = ["--snapshot", "--view", "--section", "--settings-search", "--jump", "--play", "--size"]
+
+    /// True for a folder inside the system's temporary areas.
+    public static func isTemporary(_ path: String) -> Bool {
+        guard !path.isEmpty else { return false }
+        func resolved(_ p: String) -> String { ((p as NSString).standardizingPath as NSString).resolvingSymlinksInPath }
+        let p = resolved(path) + "/"
+        let roots = [NSTemporaryDirectory(), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"].map { resolved($0) + "/" }
+        return roots.contains { p.hasPrefix($0) && p != $0 }
+    }
+
+    /// Why this launch must not go on, or nil for a normal launch or a well-formed development run.
+    public static func refusal(arguments: [String], environment: [String: String]) -> String? {
+        let flags = arguments.dropFirst().filter { devFlags.contains($0) }
+        guard !flags.isEmpty else { return nil }
+        if let i = arguments.firstIndex(of: "--snapshot"), i + 1 >= arguments.count || arguments[i + 1].hasPrefix("--") {
+            return "--snapshot needs an output path."
+        }
+        if !arguments.contains("--snapshot") {
+            return "Development flags (\(flags.joined(separator: " "))) were given without --snapshot; refusing to open the full app."
+        }
+        let dir = environment["FAEMYR_DATA_DIRECTORY"] ?? environment["LYRA_DATA_DIRECTORY"] ?? ""
+        if !isTemporary(dir) {
+            return "Snapshot runs need FAEMYR_DATA_DIRECTORY set to a temporary folder (for example $(mktemp -d)); the real data folder is never used."
+        }
+        return nil
+    }
+}

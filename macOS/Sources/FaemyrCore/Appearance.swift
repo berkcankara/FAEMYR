@@ -205,6 +205,14 @@ public struct InterfacePreferences: Codable, Equatable {
     public var autoHideScrollbars = true
     public var scrollbarWidth: Double = 12
     public var scrollbarDelay: Double = 1.5
+    /// "classic" hides the fullscreen player controls when idle; "glass" keeps them visible and turns
+    /// their boxes into translucent glass.
+    public var fullscreenStyle = "classic"
+    public var fullscreenGlass: Bool { fullscreenStyle == "glass" }
+    /// Fullscreen shows the visualizer in place of the cover and lyrics.
+    public var fullscreenVisualizer = false
+    /// Lyrics on a frosted panel at the right edge while the visualizer is shown.
+    public var fullscreenVisualizerLyrics = false
 
     public init() {}
 
@@ -221,6 +229,7 @@ public struct InterfacePreferences: Codable, Equatable {
         case showSignal = "ShowSignal", showVisualizer = "ShowVisualizer", showSeek = "ShowSeek", showTimes = "ShowTimes", showVolume = "ShowVolume", showShuffle = "ShowShuffle", showRepeat = "ShowRepeat"
         case visualizerFps = "VisualizerFps", traceWidth = "TraceWidth", traceGlow = "TraceGlow", traceOpacity = "TraceOpacity", visualizerMode = "VisualizerMode", lyricsGlow = "LyricsGlow"
         case autoHideScrollbars = "AutoHideScrollbars", scrollbarWidth = "ScrollbarWidth", scrollbarDelay = "ScrollbarDelay"
+        case fullscreenStyle = "FullscreenStyle", fullscreenVisualizer = "FullscreenVisualizer", fullscreenVisualizerLyrics = "FullscreenVisualizerLyrics"
     }
 
     public init(from d: Decoder) throws {
@@ -248,6 +257,8 @@ public struct InterfacePreferences: Codable, Equatable {
         dbl(.visualizerFps, &p.visualizerFps); dbl(.traceWidth, &p.traceWidth); dbl(.traceGlow, &p.traceGlow); dbl(.traceOpacity, &p.traceOpacity)
         p.visualizerMode = try? c.decodeIfPresent(Int.self, forKey: .visualizerMode)
         bool(.lyricsGlow, &p.lyricsGlow); bool(.autoHideScrollbars, &p.autoHideScrollbars); dbl(.scrollbarWidth, &p.scrollbarWidth); dbl(.scrollbarDelay, &p.scrollbarDelay)
+        if let style = try? c.decode(String.self, forKey: .fullscreenStyle) { p.fullscreenStyle = style }
+        bool(.fullscreenVisualizer, &p.fullscreenVisualizer); bool(.fullscreenVisualizerLyrics, &p.fullscreenVisualizerLyrics)
         p.validate(); self = p
     }
 
@@ -261,6 +272,7 @@ public struct InterfacePreferences: Codable, Equatable {
         cardGap = Self.bound(cardGap, 2, 20, 8); cardRadius = Self.bound(cardRadius, 0, 32, 12); buttonRadius = Self.bound(buttonRadius, 0, 24, 8); panelRadius = Self.bound(panelRadius, 0, 32, 14)
         coverMaximum = Self.bound(coverMaximum, 220, 360, 286); rowHeight = Self.bound(rowHeight, 38, 82, 54)
         if let w = rightPanelWidth { rightPanelWidth = w.isFinite ? w.clamped(280, 640) : nil }
+        if fullscreenStyle != "classic" && fullscreenStyle != "glass" { fullscreenStyle = "classic" }
         let cols = ["favorite", "number", "title", "artist", "format", "bitrate", "waveform", "duration"]
         var seen = Set<String>(); columnOrder = columnOrder.filter { cols.contains($0) && seen.insert($0).inserted }
         hiddenNavigation = Array(Set(hiddenNavigation.filter { ["albums", "artists", "tracks", "favorites", "playlists", "queue"].contains($0) })).sorted()

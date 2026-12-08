@@ -546,6 +546,8 @@ struct PcmLimitsControl: View {
         case "playSize": return sl(ui.playSize, 40...64)
         case "playRoundness": return sl(ui.playRoundness, 0...100, unit: "%")
         case "playerFrames": return sw(ui.playerFrames, label)
+        case "fullscreenStyle": return picker(["classic", "glass"], { tr($0 == "glass" ? "Cam · denetimler cam görünümüyle ekranda kalır" : "Klasik · denetimler boştayken gizlenir") }, ui.fullscreenStyle, width: 380)
+        case "fullscreenVisualizer": return sw(ui.fullscreenVisualizer, label)
         case "showSignal": return sw(ui.showSignal, label)
         case "showSeek": return sw(ui.showSeek, label)
         case "showTimes": return sw(ui.showTimes, label)

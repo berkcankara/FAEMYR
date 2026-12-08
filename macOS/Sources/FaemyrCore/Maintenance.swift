@@ -415,6 +415,28 @@ public enum DataBackup {
     public static func restorePending(_ data: String = Paths.data) -> Bool { marker(data).fileExists }
     public static func cancelRestore(_ data: String = Paths.data) { try? FileManager.default.removeItem(atPath: marker(data)) }
 
+    /// The second look, at what an extractor actually wrote into `stage`: only plain top-level files named in the
+    /// manifest, each with a single link and resolving inside the folder. Anything else (a link, a folder, a pipe,
+    /// a hard link to a file elsewhere, an unlisted name) refuses the whole restore. Only reads. Returns the
+    /// files to put in place (manifest.json excluded).
+    public static func checkExtracted(_ stage: String, allowed listed: [String]) throws -> [String] {
+        let base = URL(fileURLWithPath: stage).resolvingSymlinksInPath().path + "/"
+        let allowed = Set(listed.map { $0.lowercased() } + ["manifest.json"])
+        var files: [String] = []
+        guard let walk = FileManager.default.enumerator(atPath: stage) else { throw MetadataError.message("restore folder") }
+        for case let relative as String in walk {
+            let full = (stage as NSString).appendingPathComponent(relative)
+            let attributes = try FileManager.default.attributesOfItem(atPath: full)
+            guard relative == (relative as NSString).lastPathComponent, attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.referenceCount] as? Int ?? 1) == 1,
+                  URL(fileURLWithPath: full).resolvingSymlinksInPath().path.hasPrefix(base), allowed.contains(relative.lowercased()) else {
+                throw MetadataError.message(tr("Bu dosya geçerli bir Faemyr yedeği değil.") + " (" + relative + ")")
+            }
+            if relative != "manifest.json" { files.append(relative) }
+        }
+        return files
+    }
+
     /// At startup: back up the current state first, then put the chosen backup's files in place. Files the backup
     /// does not contain are left as they are. Returns the restored backup.
     @discardableResult public static func applyPendingRestore(_ data: String = Paths.data) -> String? {
@@ -431,20 +453,7 @@ public enum DataBackup {
             //    chosen backup) and check again what actually landed there.
             try FileManager.default.createDirectory(atPath: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             _ = try tool("/usr/bin/ditto", ["-x", "-k", "--norsrc", "--noextattr", backup, stage])
-            let base = URL(fileURLWithPath: stage).resolvingSymlinksInPath().path + "/"
-            let allowed = Set(manifest.files.map { $0.lowercased() } + ["manifest.json"])
-            var files: [String] = []
-            guard let walk = FileManager.default.enumerator(atPath: stage) else { throw MetadataError.message("restore folder") }
-            for case let relative as String in walk {
-                let full = (stage as NSString).appendingPathComponent(relative)
-                let attributes = try FileManager.default.attributesOfItem(atPath: full)
-                guard relative == (relative as NSString).lastPathComponent, attributes[.type] as? FileAttributeType == .typeRegular,
-                      URL(fileURLWithPath: full).resolvingSymlinksInPath().path.hasPrefix(base), allowed.contains(relative.lowercased()) else {
-                    throw MetadataError.message(tr("Bu dosya geçerli bir Faemyr yedeği değil.") + " (" + relative + ")")
-                }
-                // A Windows backup brings only its path-free files.
-                if relative != "manifest.json", !manifest.fromWindows || portableFiles.contains(relative.lowercased()) { files.append(relative) }
-            }
+            let files = try checkExtracted(stage, allowed: manifest.files).filter { !manifest.fromWindows || portableFiles.contains($0.lowercased()) }
             // 3. Only now: back up the current state, then put the files in place.
             try create("before-restore", data: data)
             for name in files {

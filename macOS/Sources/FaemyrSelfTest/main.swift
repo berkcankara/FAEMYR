@@ -729,6 +729,36 @@ do {
         check(!scheduled && !applied && before == after && !DataBackup.restorePending(data) && !FileManager.default.fileExists(atPath: root + "/escape.json")
               && !FileManager.default.fileExists(atPath: "/tmp/faemyr-abs.json") && fingerprint(DataBackup.folder(data)) == backupsBefore, "restore refuses crafted zip (\(label)); data folder byte-identical, no marker")
     }
+    // The second look, after extraction: what an extractor might write even though the archive passed the first
+    // check (a different extractor, or an archive swapped between the two looks). Crafted folders stand in for it.
+    do {
+        let outside = root + "/outside.json"; try Data("{}".utf8).write(to: URL(fileURLWithPath: outside))
+        let listed = ["player-settings.json", "favorites.json"]
+        func stage(_ label: String, _ build: (String) throws -> Void) throws -> (String, String) {
+            let dir = root + "/stage-" + UUID().uuidString; try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: false)
+            try Data("{}".utf8).write(to: URL(fileURLWithPath: dir + "/manifest.json"))
+            try build(dir); return (label, dir)
+        }
+        let fm = FileManager.default
+        let cases = [
+            try stage("a symlink to a file outside") { try fm.createSymbolicLink(atPath: $0 + "/player-settings.json", withDestinationPath: outside) },
+            try stage("a symlink to a file inside") { try Data("{}".utf8).write(to: URL(fileURLWithPath: $0 + "/favorites.json")); try fm.createSymbolicLink(atPath: $0 + "/player-settings.json", withDestinationPath: $0 + "/favorites.json") },
+            try stage("a folder where a file is listed") { try fm.createDirectory(atPath: $0 + "/player-settings.json", withIntermediateDirectories: false) },
+            try stage("a file inside a subfolder") { try fm.createDirectory(atPath: $0 + "/sub", withIntermediateDirectories: false); try Data("{}".utf8).write(to: URL(fileURLWithPath: $0 + "/sub/player-settings.json")) },
+            try stage("a named pipe") { _ = mkfifo($0 + "/player-settings.json", 0o600) },
+            try stage("a hard link to a file outside") { try fm.linkItem(atPath: outside, toPath: $0 + "/player-settings.json") },
+            try stage("an unlisted file") { try Data("{}".utf8).write(to: URL(fileURLWithPath: $0 + "/evil.json")) },
+        ]
+        let outsideBefore = SHA256Hex(fm.contents(atPath: outside)!)
+        for (label, dir) in cases {
+            check((try? DataBackup.checkExtracted(dir, allowed: listed)) == nil, "restore, after extraction: refuses \(label)")
+            try? fm.removeItem(atPath: dir)
+        }
+        let (_, good) = try stage("plain") { try Data("{}".utf8).write(to: URL(fileURLWithPath: $0 + "/player-settings.json")); try Data("{}".utf8).write(to: URL(fileURLWithPath: $0 + "/favorites.json")) }
+        let accepted = (try? DataBackup.checkExtracted(good, allowed: listed)) ?? []
+        check(Set(accepted) == Set(listed) && SHA256Hex(fm.contents(atPath: outside)!) == outsideBefore, "restore, after extraction: plain listed files pass, manifest.json is not restored, nothing outside touched")
+        try? fm.removeItem(atPath: good); try? fm.removeItem(atPath: outside)
+    }
     let legit = DataBackup.folder(data) + "/faemyr-backup-ok.zip"
     try craftZip(legit, [("manifest.json", manifestData(["player-settings.json"], app: nil), file, nil), ("player-settings.json", Data("{\"Volume\":0.25}".utf8), file, nil)])
     check((try? DataBackup.scheduleRestore(legit, data: data)) != nil && DataBackup.applyPendingRestore(data) != nil

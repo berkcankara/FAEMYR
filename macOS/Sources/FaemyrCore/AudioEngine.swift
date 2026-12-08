@@ -224,6 +224,8 @@ public final class AudioEngine: @unchecked Sendable {
         get {
             guard let seg = segments.first else { return pausedPosition }
             if !isPlaying { return pausedPosition }
+            // Offline only: asking a player that has not rendered since it started blocks the manual-rendering engine.
+            if offline && offlineRendered == offlinePlayerStart { return seg.offsetSeconds }
             guard let node = player.lastRenderTime, let pt = player.playerTime(forNodeTime: node) else { return seg.offsetSeconds }
             let rate = seg.file.processingFormat.sampleRate
             let elapsed = Double(pt.sampleTime - seg.timelineStart) / rate
@@ -248,7 +250,7 @@ public final class AudioEngine: @unchecked Sendable {
         if !engine.isRunning { try engine.start() }
         refreshOutputRate()
         if paused { isPlaying = false; isPaused = true; pausedPosition = start }
-        else { player.play(); isPlaying = true; isPaused = false }
+        else { offlinePlayerStart = offlineRendered; player.play(); isPlaying = true; isPaused = false }
         updateSignal(track, file: file, gain: gain)
     }
 
@@ -281,7 +283,7 @@ public final class AudioEngine: @unchecked Sendable {
         if !engine.isRunning { try? engine.start() }
         refreshOutputRate()
         if segments.isEmpty { try? play(track, start: pausedPosition, preferences: preferences, deviceUID: deviceUID); return }
-        player.play(); isPlaying = true; isPaused = false
+        offlinePlayerStart = offlineRendered; player.play(); isPlaying = true; isPaused = false
     }
     public func stop() { stopPlayer(keepTrack: false); releaseDevice() }
 
@@ -294,7 +296,7 @@ public final class AudioEngine: @unchecked Sendable {
         generation += 1; player.stop(); segments.removeAll(); nextTimeline = 0
         try? schedule(track, file: file, from: target, gain: gain)
         pausedPosition = target
-        if wasPlaying { player.play() }
+        if wasPlaying { offlinePlayerStart = offlineRendered; player.play() }
     }
 
     // MARK: Crossfade
@@ -326,7 +328,7 @@ public final class AudioEngine: @unchecked Sendable {
         // Per-sample equal-gain ramps on both pairs, counted in the pairs' own (source) frames.
         let frames = Int(Double(seconds) * a.sampleRate)
         fader.start(.fadeIn, frames: frames); oldFader.start(.fadeOut, frames: frames)
-        applyVolume(); player.play()
+        applyVolume(); offlinePlayerStart = offlineRendered; player.play()
         crossfades += 1
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + .milliseconds(seconds * 1000 + 200))
@@ -405,9 +407,10 @@ public final class AudioEngine: @unchecked Sendable {
     // MARK: Output configuration
 
     private func configure(for file: AVAudioFile, track: Track) throws {
-        let device = AudioDevices.device(uid: deviceUID)
         let format = file.processingFormat
         let needsReconnect = connectedFormat == nil || connectedFormat!.sampleRate != format.sampleRate || connectedFormat!.channelCount != format.channelCount
+        if offline { try configureOffline(format, reconnect: needsReconnect); return }
+        let device = AudioDevices.device(uid: deviceUID)
         let sourceRate = format.sampleRate
         var wantRate: Double?
         if preferences.automaticOutput || preferences.exclusive {
@@ -450,6 +453,47 @@ public final class AudioEngine: @unchecked Sendable {
         let rateText = trimmedNumber(outRate / 1000, 3)
         transport = "Core Audio " + (preferences.exclusive ? (hogged == device ? "Özel (Hog Mode)" : "Uyumlu çıkış") : "Paylaşımlı") + " · \(bits > 0 ? "\(bits) bit" : "Float32") / macOS: \(rateText) kHz · "
             + (resampled ? "macOS biçimine dönüşüm · bit-perfect değil" : "yeniden örnekleme yok")
+    }
+
+    // MARK: Offline rendering (tests)
+
+    /// Tests only: the graph renders into memory (AVAudioEngine manual rendering) instead of a device. No device
+    /// is selected, opened or hogged, its rate is never changed and nothing is heard. Set before the first play.
+    public static var renderOfflineForTests = false
+    private let offline = AudioEngine.renderOfflineForTests
+    private var offlineRendered: AVAudioFramePosition = 0, offlinePlayerStart: AVAudioFramePosition = 0
+
+    private func configureOffline(_ format: AVAudioFormat, reconnect: Bool) throws {
+        if reconnect || !engine.isRunning {
+            engine.stop()
+            finishCrossfade()
+            for n in [player, gainUnit, sparePlayer, spareGain] as [AVAudioNode] { engine.disconnectNodeOutput(n) }
+            if engine.isInManualRenderingMode { engine.disableManualRenderingMode() }
+            guard let out = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: format.channelCount) else { throw MetadataError.message("format") }
+            try engine.enableManualRenderingMode(.offline, format: out, maximumFrameCount: 4096)
+            engine.connect(player, to: gainUnit, format: format)
+            engine.connect(gainUnit, to: engine.mainMixerNode, format: format)
+            engine.connect(sparePlayer, to: spareGain, format: format)
+            engine.connect(spareGain, to: engine.mainMixerNode, format: format)
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: out)
+            connectedFormat = format
+            engine.prepare()
+        }
+        transport = "Offline render (test) · "
+    }
+    /// Tests only: pulls `seconds` of audio through the graph, as the device would; returns the peak sample.
+    @discardableResult public func renderForTests(seconds: Double) -> Float? {
+        guard offline, engine.isRunning, engine.isInManualRenderingMode else { return nil }
+        let fmt = engine.manualRenderingFormat
+        guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: engine.manualRenderingMaximumFrameCount) else { return nil }
+        var left = AVAudioFrameCount(max(0, seconds * fmt.sampleRate).rounded()), peak: Float = 0
+        while left > 0 {
+            let n = min(left, buf.frameCapacity)
+            guard (try? engine.renderOffline(n, to: buf)) == .success, let data = buf.floatChannelData else { return nil }
+            for c in 0..<Int(fmt.channelCount) { for i in 0..<Int(buf.frameLength) { peak = max(peak, abs(data[c][i])) } }
+            left -= n; offlineRendered += AVAudioFramePosition(n)
+        }
+        return peak
     }
 
     private func releaseDevice() {

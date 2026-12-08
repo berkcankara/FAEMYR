@@ -18,7 +18,10 @@ import FaemyrCore
         let size = NSSize(width: dims.first ?? 1440, height: dims.last ?? 900)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        // The handover check renders into memory: no audio device is opened or changed.
+        if view == "verify-handover" { AudioEngine.renderOfflineForTests = true }
         let model = AppModel()
+        if view == "verify-handover" { Task { @MainActor in await HandoverCheck.run(model) }; app.run(); return true }
         if view == "verify-settings" {
             // Every catalog row must have a control (an empty one for information rows).
             let controls = SettingControls(model: model, draft: EqualizerDraft(model))

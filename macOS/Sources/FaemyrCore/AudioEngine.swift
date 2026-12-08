@@ -65,14 +65,14 @@ public final class EqualizerProcessor: @unchecked Sendable {
     private var fading: EqualizerChain?
     private var fadeLeft = 0, fadeTotal = 1, channels = 2
     public private(set) var clippedSamples = 0
-    init() { lock = .allocate(capacity: 1); lock.initialize(to: os_unfair_lock()) }
+    public init() { lock = .allocate(capacity: 1); lock.initialize(to: os_unfair_lock()) }
     deinit { lock.deinitialize(count: 1); lock.deallocate() }
 
     /// Main thread: nil (or a profile that changes nothing) removes the equalizer from the path.
-    func publish(_ next: EqualizerDesign?) {
+    public func publish(_ next: EqualizerDesign?) {
         os_unfair_lock_lock(lock); pending = next; pendingGeneration &+= 1; os_unfair_lock_unlock(lock)
     }
-    func process(_ abl: UnsafeMutableAudioBufferListPointer, frames: Int) {
+    public func process(_ abl: UnsafeMutableAudioBufferListPointer, frames: Int) {
         if os_unfair_lock_trylock(lock) {
             if pendingGeneration != seenGeneration {
                 seenGeneration = pendingGeneration
@@ -156,7 +156,12 @@ public final class AudioEngine: @unchecked Sendable {
     private var sparePlayer = AVAudioPlayerNode()
     private var spareGain = AVAudioUnitEQ(numberOfBands: 0)
     private var outgoing: AVAudioPlayerNode?
-    private var fadeIn: Float = 1
+    // Sample-accurate crossfade gains, one per pair; they swap with the pairs.
+    private var fader = SampleFader()
+    private var spareFader = SampleFader()
+    private var outgoingFader: SampleFader?
+    /// Per-sample stream gain for the sleep fade, after the equalizer.
+    let outputGain = OutputGain()
     private var fadeTimer: DispatchSourceTimer?
     public private(set) var crossfades = 0
     private var connectedFormat: AVAudioFormat?
@@ -182,6 +187,7 @@ public final class AudioEngine: @unchecked Sendable {
 
     public init() {
         engine.attach(player); engine.attach(gainUnit); engine.attach(sparePlayer); engine.attach(spareGain)
+        SampleFader.install(fader, on: gainUnit.audioUnit); SampleFader.install(spareFader, on: spareGain.audioUnit)
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in self?.configurationChanged() }
     }
 
@@ -283,22 +289,22 @@ public final class AudioEngine: @unchecked Sendable {
         guard a.sampleRate == b.sampleRate, a.channelCount == b.channelCount else { return false }
         let gain = ReplayGain.decide(next, preferences)
         generation += 1                         // the outgoing node's completion no longer advances anything
-        let old = player
-        swap(&player, &sparePlayer); swap(&gainUnit, &spareGain)
-        outgoing = old; fadeIn = 0
+        let old = player, oldFader = fader
+        swap(&player, &sparePlayer); swap(&gainUnit, &spareGain); swap(&fader, &spareFader)
+        outgoing = old; outgoingFader = oldFader
         segments.removeAll(); nextTimeline = 0
-        do { try schedule(next, file: file, from: 0, gain: gain) } catch { swap(&player, &sparePlayer); swap(&gainUnit, &spareGain); outgoing = nil; fadeIn = 1; return false }
+        do { try schedule(next, file: file, from: 0, gain: gain) } catch {
+            swap(&player, &sparePlayer); swap(&gainUnit, &spareGain); swap(&fader, &spareFader); outgoing = nil; outgoingFader = nil; return false
+        }
         currentTrack = next
+        // Per-sample equal-gain ramps on both pairs, counted in the pairs' own (source) frames.
+        let frames = Int(Double(seconds) * a.sampleRate)
+        fader.start(.fadeIn, frames: frames); oldFader.start(.fadeOut, frames: frames)
         applyVolume(); player.play()
         crossfades += 1
-        let start = DispatchTime.now(), total = Double(seconds)
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(1))
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            let t = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9 / total
-            if t >= 1 { self.finishCrossfade() } else { self.fadeIn = Float(Self.crossfadeIn(t)); self.applyVolume() }
-        }
+        timer.schedule(deadline: .now() + .milliseconds(seconds * 1000 + 200))
+        timer.setEventHandler { [weak self] in self?.finishCrossfade() }
         fadeTimer = timer; timer.resume()
         updateSignal(next, file: file, gain: gain)
         return true
@@ -311,8 +317,10 @@ public final class AudioEngine: @unchecked Sendable {
     }
     private func finishCrossfade() {
         fadeTimer?.cancel(); fadeTimer = nil
-        if let o = outgoing { o.stop(); outgoing = nil }
-        if fadeIn != 1 { fadeIn = 1; applyVolume() }
+        guard outgoing != nil || outgoingFader != nil else { return }
+        outgoing?.stop(); outgoing = nil
+        outgoingFader?.start(.unity, frames: 1); outgoingFader = nil
+        fader.start(.unity, frames: 1)
     }
 
     private func stopPlayer(keepTrack: Bool) {
@@ -358,11 +366,11 @@ public final class AudioEngine: @unchecked Sendable {
     }
 
     /// Stream gain for fades (sleep timer); the user's volume and its saved value are never changed by it.
-    public var streamGain: Float = 1 { didSet { applyVolume() } }
+    public var streamGain: Float = 1 { didSet { outputGain.setTarget(Double(streamGain)) } }
     private func applyVolume() {
-        let base = muted ? 0 : volume * max(0, min(1, streamGain))
-        player.volume = base * fadeIn
-        outgoing?.volume = base * (1 - fadeIn)
+        let base = muted ? 0 : volume
+        player.volume = base
+        outgoing?.volume = base
         let m = segments.first?.gain.multiplier ?? 1
         gainUnit.globalGain = Float(20 * log10(max(1e-6, m)))
         gainUnit.bypass = abs(m - 1) < 1e-12
@@ -435,6 +443,7 @@ public final class AudioEngine: @unchecked Sendable {
             guard abl.count > 0, let l = abl[0].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let n = Int(frames)
             me.equalizer.process(abl, frames: n)
+            me.outputGain.process(abl, frames: n)
             if abl.count >= 2, let r = abl[1].mData?.assumingMemoryBound(to: Float.self) {
                 me.scope.push(l, r, n, rate: me.outputRate)
             } else if abl[0].mNumberChannels >= 2 {
@@ -452,6 +461,7 @@ public final class AudioEngine: @unchecked Sendable {
     private var outputRate: Double = 48000
     private func refreshOutputRate() {
         let r = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        if r > 0 { outputGain.rampFrames = Int(r * 0.1) }
         if r > 0 && r != outputRate { outputRate = r; publishEqualizer() } else if r > 0 { outputRate = r }
     }
     /// Band edits are heard within the next device buffer; no restart is needed on macOS.

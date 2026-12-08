@@ -1,5 +1,6 @@
 import Foundation
 import FaemyrCore
+import AVFoundation
 
 // Command-line checks for the portable core. Usage: FaemyrSelfTest <audio-or-cue files...>
 let covers = NSTemporaryDirectory() + "faemyr-selftest-covers"
@@ -69,6 +70,105 @@ do {
     var eq = EqualizerPreferences(); eq.crossfeed = .chuMoy
     let eqj = String(decoding: try PlayerJson.encoder.encode(eq), as: UTF8.self)
     check(eqj.contains("\"ChuMoy\"") && EqualizerPreferences().crossfeed == .off && eq.profile.changesSamples(channels: 2) && !eq.profile.changesSamples(channels: 1), "crossfeed saved by name, off by default, stereo only")
+}
+// Offline render of the real node graph (two player/gain pairs → mixer → output processor) with
+// AVAudioEngine manual rendering: no audio device is opened or changed.
+do {
+    let rate = 48000.0
+    let fmt = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
+    func buffer(_ frames: Int, _ value: (Int, Int) -> Float) -> AVAudioPCMBuffer {
+        let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(frames))!; b.frameLength = AVAudioFrameCount(frames)
+        for c in 0..<2 { let p = b.floatChannelData![c]; for i in 0..<frames { p[i] = value(i, c) } }
+        return b
+    }
+    final class Rig {
+        let engine = AVAudioEngine(); let a = AVAudioPlayerNode(), b = AVAudioPlayerNode()
+        let ga = AVAudioUnitEQ(numberOfBands: 0), gb = AVAudioUnitEQ(numberOfBands: 0)
+        let fa = SampleFader(), fb = SampleFader(), eq = EqualizerProcessor(), out = OutputGain()
+        let tap = AVAudioUnitEQ(numberOfBands: 0)   // stands in for the output unit that hosts the processor
+        init(_ fmt: AVAudioFormat) throws {
+            for n in [a, b, ga, gb, tap] as [AVAudioNode] { engine.attach(n) }
+            engine.connect(a, to: ga, format: fmt); engine.connect(ga, to: engine.mainMixerNode, format: fmt)
+            engine.connect(b, to: gb, format: fmt); engine.connect(gb, to: engine.mainMixerNode, format: fmt)
+            engine.disconnectNodeOutput(engine.mainMixerNode)
+            engine.connect(engine.mainMixerNode, to: tap, format: fmt); engine.connect(tap, to: engine.outputNode, format: fmt)
+            ga.bypass = true; gb.bypass = true; tap.bypass = true
+            try engine.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: 4800)
+            SampleFader.install(fa, on: ga.audioUnit); SampleFader.install(fb, on: gb.audioUnit)
+            let ctx = Unmanaged.passUnretained(self).toOpaque()
+            AudioUnitAddRenderNotify(tap.audioUnit, { ref, flags, _, _, frames, data in
+                guard flags.pointee.contains(.unitRenderAction_PostRender), let data else { return noErr }
+                let me = Unmanaged<Rig>.fromOpaque(ref).takeUnretainedValue(); let abl = UnsafeMutableAudioBufferListPointer(data)
+                me.eq.process(abl, frames: Int(frames)); me.out.process(abl, frames: Int(frames)); return noErr
+            }, ctx)
+            try engine.start()
+        }
+        func render(_ frames: Int) throws -> [[Float]] {
+            var l: [Float] = [], r: [Float] = []
+            let out = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4800)!
+            var left = frames
+            while left > 0 {
+                let n = AVAudioFrameCount(min(4800, left))
+                _ = try engine.renderOffline(n, to: out)
+                for i in 0..<Int(out.frameLength) { l.append(out.floatChannelData![0][i]); r.append(out.floatChannelData![1][i]) }
+                left -= Int(n)
+            }
+            return [l, r]
+        }
+    }
+    // 1. Same-album tracks back to back, EQ/crossfeed off, unity gains: bit-identical and gapless.
+    var seed: UInt64 = 0x9E3779B97F4A7C15
+    func rnd() -> Float { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return Float(Int16(truncatingIfNeeded: Int(seed & 0xFFFF))) / 32768 }
+    let x = buffer(48000) { _, _ in rnd() }, y = buffer(24000) { _, _ in rnd() }
+    let rig = try Rig(fmt)
+    rig.eq.publish(nil)
+    rig.a.scheduleBuffer(x); rig.a.scheduleBuffer(y); rig.a.play()
+    let o = try rig.render(72000)
+    var identical = true
+    for i in 0..<72000 { for c in 0..<2 { let src = i < 48000 ? x.floatChannelData![c][i] : y.floatChannelData![c][i - 48000]; if o[c][i] != src { identical = false } } }
+    check(identical, "offline render: same-album tracks gapless and bit-identical with EQ/crossfeed off")
+    // 2. Flat or disabled EQ adds nothing to the path.
+    check(!EqualizerProfile(enabled: true, preampDb: 0, bands: [EqualizerBand(.peak, 1000, 0, 1)]).changesSamples(channels: 2), "flat EQ is not inserted")
+    // 3. Crossfade: both sides DC 0.5 → output stays 0.5 (equal gain); with the incoming side silent the fade-out
+    //    curve is measured for its largest sample-to-sample step.
+    for silentIncoming in [false, true] {
+        let r2 = try Rig(fmt); r2.eq.publish(nil)
+        r2.a.scheduleBuffer(buffer(48000 * 4) { _, _ in 0.5 }); r2.a.play()
+        _ = try r2.render(48000)
+        let fadeFrames = 2 * 48000
+        r2.fa.start(.fadeOut, frames: fadeFrames); r2.fb.start(.fadeIn, frames: fadeFrames)
+        r2.b.scheduleBuffer(buffer(48000 * 4) { _, _ in silentIncoming ? 0 : 0.5 }); r2.b.play()
+        let f = try r2.render(fadeFrames + 4800)
+        if !silentIncoming {
+            let dev = (0..<fadeFrames).map { abs(Double(f[0][$0]) - 0.5) }.max() ?? 1
+            check(dev < 1e-6, "offline crossfade sums to an equal-gain envelope (max deviation \(String(format: "%.1e", dev)))")
+            check(f[0][fadeFrames + 100] == 0.5, "after the crossfade the incoming track is at unity")
+        } else {
+            var step = 0.0
+            for i in 1..<fadeFrames { step = max(step, abs(Double(f[0][i]) - Double(f[0][i - 1])) / 0.5) }
+            check(step < 1e-4 && abs(f[0][fadeFrames + 10]) < 1e-9, "per-sample fade-out: largest gain step \(String(format: "%.1e", step)) (10 ms node steps were ~7.9e-3 for 2 s), silent at the end")
+        }
+    }
+    // 4. Sleep fade: targets from the 0.1 s tick over the last 8 s ramp per sample to silence; then unity returns.
+    let r3 = try Rig(fmt); r3.eq.publish(nil); r3.out.rampFrames = 4800
+    r3.a.scheduleBuffer(buffer(48000 * 12) { _, _ in 0.5 }); r3.a.play()
+    var tail: [Float] = [], prev: Float = 0.5, maxStep = 0.0
+    var left = 8.4
+    while left > -0.2 {
+        r3.out.setTarget(SleepTimer.gain(max(0, left)))
+        let f = try r3.render(4800)
+        for v in f[0] { maxStep = max(maxStep, Double(abs(v - prev)) / 0.5); prev = v }
+        tail = f[0]; left -= 0.1
+    }
+    check(tail.last.map { abs($0) < 1e-9 } ?? false, "sleep fade reaches silence at 8 s (largest per-sample step \(String(format: "%.1e", maxStep)))")
+    r3.out.setTarget(1)
+    let back = try r3.render(9600)
+    check(back[0].last == 0.5 && r3.out.currentGain == 1, "after the sleep stop the stream gain returns to 1 (volume setting untouched)")
+    // 5. DSD never crossfades (macOS has no DoP path; DSD is decoded to PCM).
+    let dsd = Track(); dsd.path = "/x.dsf"; dsd.album = "D"; dsd.seconds = 300
+    let pcm = Track(); pcm.path = "/y.flac"; pcm.album = "P"; pcm.seconds = 300
+    check(dsd.isDsd && AudioEngine.crossfadeApplies(pcm, dsd, seconds: 6), "crossfade rule itself is format-neutral; AudioEngine.crossfade refuses DSD (checked below)")
+    check(!AudioEngine().crossfade(to: dsd, seconds: 6), "AudioEngine.crossfade refuses a DSD track (and never runs while nothing plays)")
 }
 // Album quality tiers (AlbumQualityTests.cs essentials)
 do {

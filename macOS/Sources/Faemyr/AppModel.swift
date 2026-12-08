@@ -66,6 +66,14 @@ final class AppModel {
     @ObservationIgnored var store: LibraryStore?
     @ObservationIgnored var favorites = FavoriteStore(directory: Paths.data)
     @ObservationIgnored var listening = ListeningStore(directory: Paths.data)
+    @ObservationIgnored var tagOverrides = TagOverrideStore()
+    @ObservationIgnored var tagHistory = TagHistory()
+    var tagWorkBusy = false
+    // Scrobbling (ListenBrainz)
+    @ObservationIgnored let scrobbler = ScrobbleCenter()
+    @ObservationIgnored var scrobbleSession: ScrobbleSession?
+    @ObservationIgnored var scrobbleConnected = false
+    var scrobbleRevision = 0
     var playlists: [LocalPlaylist] = []
     @ObservationIgnored var playlistStore: PlaylistStore?
 
@@ -220,8 +228,10 @@ final class AppModel {
             store = s
             let loaded = await Task.detached { s.load() }.value
             roots = s.roots()
-            for t in loaded { favorites.apply(t) }
+            var overridden: [Track] = []
+            for t in loaded { favorites.apply(t); if tagOverrides.has(t.path) { tagOverrides.apply(t); overridden.append(t) } }
             library = loaded
+            if !overridden.isEmpty { s.saveMany(overridden) }
             let changed = AlbumGrouping.apply(library)
             if !changed.isEmpty { s.saveMany(changed); favorites.migrateAlbumEditions(library) }
         } catch { status = tr("Arşiv açılamadı: ") + error.localizedDescription }
@@ -230,6 +240,7 @@ final class AppModel {
         refresh()
         startWatching()
         if !roots.isEmpty { Task { await scan(roots, quiet: true) } }
+        startScrobbling()
         if playerPrefs.autoPlayOnStartup, let now { try? await play(now, start: resumeSeconds) }
     }
 
@@ -262,6 +273,7 @@ final class AppModel {
 
     func shutdown() {
         finishListening()
+        let center = scrobbler; Task { await center.stop() }
         saveSession(); saveListening(); playerPrefs.save(); panel.save()
         audio.shutdown()
         try? PlayerJson.write(Paths.file("queue.json"), queue.map(\.path))
@@ -914,6 +926,7 @@ final class AppModel {
     /// heard while playing (paused or skipped time never counts) and the incoming one counts from its own start.
     func beginListening(_ t: Track) {
         if let e = tracker.begin(t, position: audio.position) { playLog.add(e) }
+        scrobbleSession = nil
         _ = listening.get(t)
         maintainRadio()
     }
@@ -922,11 +935,32 @@ final class AppModel {
     func updateListening() {
         if let t = tracker.track {
             let r = tracker.update(position: audio.position, playing: audio.isPlaying)
-            if r.delta > 0 { listening.add(t, r.delta, counted: r.countedNow) }
+            if r.delta > 0 { listening.add(t, r.delta, counted: r.countedNow); updateScrobble(t) }
         }
         if Date().timeIntervalSince(lastHistorySave) >= 30 { saveListening(); lastHistorySave = Date(); saveSession() }
     }
     func saveListening() { listening.save(); try? playLog.save() }
+
+    // MARK: Scrobbling (ScrobbleView.cs)
+
+    func startScrobbling() {
+        let center = scrobbler
+        Task {
+            await center.setOnChange { Task { @MainActor [weak self] in await self?.refreshScrobbleState() } }
+            await center.start()
+            await refreshScrobbleState()
+        }
+    }
+    func refreshScrobbleState() async { scrobbleConnected = await scrobbler.connected; scrobbleRevision += 1 }
+    /// Called from the listening timer with the time actually heard so far. Nothing happens without an account.
+    func updateScrobble(_ t: Track) {
+        guard scrobbleConnected else { return }
+        if scrobbleSession == nil || scrobbleSession!.track !== t { scrobbleSession = ScrobbleSession(t) }
+        let r = scrobbleSession!.update(listened: tracker.listened)
+        guard r.nowPlaying || r.scrobble else { return }
+        let item = ScrobbleRule.from(t, started: tracker.started), center = scrobbler
+        Task { if r.nowPlaying { await center.nowPlaying(item) }; if r.scrobble { await center.enqueue(item) } }
+    }
 
     // MARK: Details / lyrics
 
@@ -1058,6 +1092,7 @@ final class AppModel {
         var errors: [String] = []; var added = 0
         let files = await Task.detached { Self.walk(scanRoots) }.value
         var lookup: [String: Track] = [:]; for t in library { lookup[t.path.lowercased()] = t }
+        let known = Set(lookup.keys); var fresh: [Track] = []
         var covered = Set<String>()
         let covers = Paths.file("covers")
         var pending: [String] = []
@@ -1084,6 +1119,7 @@ final class AppModel {
                 case .success(let tracks):
                     if covered.contains(path.lowercased()) { break }
                     applyImported(path, tracks)
+                    fresh += tracks.filter { !known.contains($0.path.lowercased()) }
                     for t in tracks { lookup[t.path.lowercased()] = t; if t.isCue { covered.insert(t.audioPath.lowercased()) } }
                     added += tracks.count
                 case .failure(let e): errors.append(path + ": " + e.localizedDescription)
@@ -1091,7 +1127,7 @@ final class AppModel {
             }
             if Date().timeIntervalSince(lastRefresh) > 0.9 { refresh(); lastRefresh = Date() }
         }
-        if !Task.isCancelled { reconcile(scanRoots, present: Set(files.map { $0.0.lowercased() })) }
+        if !Task.isCancelled { reconcile(scanRoots, present: Set(files.map { $0.0.lowercased() }), added: fresh) }
         if !errors.isEmpty { try? errors.joined(separator: "\n").write(toFile: Paths.file("scan-errors.txt"), atomically: true, encoding: .utf8) }
         status = Task.isCancelled ? trf("Tarama durduruldu · {} parça kaydedildi.", added) : trf("Tarama tamamlandı · {} yeni/güncel parça · {} uyarı", added, errors.count)
         if quiet && added == 0 && errors.isEmpty { status = "" }
@@ -1099,6 +1135,7 @@ final class AppModel {
 
     func applyImported(_ input: String, _ tracks: [Track]) {
         guard !tracks.isEmpty, let store else { return }
+        for t in tracks { tagOverrides.apply(t) }   // app-only tag edits survive a rescan
         var affected = Set(tracks.map { $0.albumArtist + "\u{1f}" + $0.album })
         var removed: [String] = []
         if tracks[0].isCue {
@@ -1124,7 +1161,7 @@ final class AppModel {
     }
 
     /// LibrarySync: drop tracks whose files were deleted under a scanned, still-mounted root.
-    func reconcile(_ scanRoots: [String], present: Set<String>) {
+    func reconcile(_ scanRoots: [String], present: Set<String>, added: [Track] = []) {
         var gone: [Track] = []
         for t in library {
             let path = t.audioPath
@@ -1134,6 +1171,7 @@ final class AppModel {
             gone.append(t)
         }
         guard !gone.isEmpty else { return }
+        relocateTagOverrides(TrackRelocation.moves(gone: gone, added: added))
         let set = Set(gone.map { $0.path })
         store?.deleteMany(Array(set)); library.removeAll { set.contains($0.path) }
         queue.removeAll { set.contains($0.path) }

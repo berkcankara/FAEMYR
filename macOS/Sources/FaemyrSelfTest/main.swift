@@ -279,6 +279,200 @@ do {
     check((try M3u.read(out, library: lib)).matched == [lib[2].path, lib[0].path, lib[1].path], "m3u: export → import keeps the track order")
     try? FileManager.default.removeItem(atPath: dir)
 }
+// Tag editing, safe FLAC writing, cover search and ListenBrainz (LibraryToolsTests.cs / ScrobblingTests.cs essentials).
+// Everything runs in an isolated temp folder with synthetic files; no network, no Keychain, no real library.
+final class FakeHTTP: @unchecked Sendable {
+    let lock = NSLock()
+    var requests: [URLRequest] = []
+    var reply: (URLRequest) throws -> (Data, Int, [String: String]) = { _ in (Data("{}".utf8), 200, [:]) }
+    func handle(_ r: URLRequest) throws -> (Data, Int, [String: String]) { lock.lock(); requests.append(r); let f = reply; lock.unlock(); return try f(r) }
+    func clear() { lock.lock(); requests.removeAll(); lock.unlock() }
+    var bodies: [String] { lock.lock(); defer { lock.unlock() }; return requests.compactMap { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } } }
+}
+final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+func makeFlac(_ dir: String, _ name: String, seconds: Double = 2) throws -> String {
+    let rate = 44100, frames = Int(Double(rate) * seconds)
+    var pcm = Data(); pcm.reserveCapacity(frames * 4)
+    for i in 0..<frames { let v = Int16(8000 * sin(Double(i) * 2 * .pi * 440 / Double(rate))); for _ in 0..<2 { withUnsafeBytes(of: v.littleEndian) { pcm.append(contentsOf: $0) } } }
+    func le(_ v: Int, _ n: Int) -> Data { Data((0..<n).map { UInt8(truncatingIfNeeded: v >> (8 * $0)) }) }
+    var wav = Data("RIFF".utf8)
+    for part in [le(36 + pcm.count, 4), Data("WAVEfmt ".utf8), le(16, 4), le(1, 2), le(2, 2), le(rate, 4), le(rate * 4, 4), le(4, 2), le(16, 2), Data("data".utf8), le(pcm.count, 4), pcm] { wav.append(part) }
+    let w = dir + "/" + name + ".wav", f = dir + "/" + name + ".flac"
+    try wav.write(to: URL(fileURLWithPath: w))
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/afconvert"); p.arguments = ["-f", "flac", "-d", "flac", w, f]
+    try p.run(); p.waitUntilExit(); try? FileManager.default.removeItem(atPath: w)
+    guard p.terminationStatus == 0 else { throw MetadataError.message("afconvert failed") }
+    return f
+}
+do {
+    let dir = NSTemporaryDirectory() + "faemyr-selftest-tags-" + UUID().uuidString
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    // Values
+    var a = TagValues(); a.title = "A"; a.genre = ""
+    var b = TagValues(); b.artist = "X"; b.genre = "Rock"
+    check(a.merged(b).names == ["TITLE", "ARTIST", "GENRE"] && a.merged(b).genre == "Rock" && a.merged(b).without(b).names == ["TITLE"], "tags: merge and without")
+    check(TagValues.validYear("") && TagValues.validYear("1997") && !TagValues.validYear("97") && !TagValues.validYear("0999") && !TagValues.validYear("２０００"), "tags: year must be four ASCII digits or empty")
+    // Apply: replaces values, keeps the file's fields under a Faemyr key, idempotent.
+    let t = Track(); t.path = dir + "/Song.flac"; t.title = "File title"; t.artist = "File artist"; t.album = "Album"; t.albumArtist = "File artist"
+    t.fields = [MetadataField("Vorbis / GENRE", "Pop"), MetadataField("Vorbis / DATE", "2001")]
+    var o = TagValues(); o.title = "Edited"; o.genre = "Jazz; Soul"; o.year = ""
+    TagFields.apply(t, o); let once = t.fields; TagFields.apply(t, o)
+    check(t.title == "Edited" && TagFields.genres(t) == ["Jazz", "Soul"] && TagFields.yearText(t).isEmpty && t.fields == once && t.fields.contains { $0.key == TagFields.marker }, "tags: app-only values apply, empty year clears, idempotent")
+    // Store: Windows JSON shape, case-insensitive paths, relocation, managed covers, refuses to overwrite an unreadable file.
+    let store = TagOverrideStore(directory: dir)
+    try store.set([t.path: o])
+    let json = String(decoding: FileManager.default.contents(atPath: dir + "/tag-overrides.json")!, as: UTF8.self)
+    check(json.contains("\"Title\" : \"Edited\"") && json.contains("\"Year\" : \"\"") && !json.contains("Artist") && !json.contains("null"), "tags: tag-overrides.json uses the Windows keys and omits unset fields")
+    check(TagOverrideStore(directory: dir).get(t.path.uppercased())?.title == "Edited", "tags: overrides reload and match paths case-insensitively")
+    try store.relocate([t.path: dir + "/Moved/Song.flac"])
+    check(!store.has(t.path) && TagOverrideStore(directory: dir).get(dir + "/Moved/Song.flac")?.genre == "Jazz; Soul", "tags: overrides follow a moved file")
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 7, count: 64)
+    try png.write(to: URL(fileURLWithPath: dir + "/pick.png"))
+    let managed = try store.importCover(dir + "/pick.png")
+    check(managed.hasPrefix(dir + "/tag-covers/") && managed.hasSuffix(".img") && (managed as NSString).lastPathComponent.count == 36, "tags: chosen cover is copied into managed storage")
+    try "{broken".write(toFile: dir + "/bad/tag-overrides.json".replacingOccurrences(of: "/bad/", with: "/"), atomically: true, encoding: .utf8)
+    let broken = TagOverrideStore(directory: dir)
+    check(!broken.loadError.isEmpty && (try? broken.set([t.path: o])) == nil && String(decoding: FileManager.default.contents(atPath: dir + "/tag-overrides.json")!, as: UTF8.self) == "{broken", "tags: an unreadable overrides file is never overwritten")
+    try FileManager.default.removeItem(atPath: dir + "/tag-overrides.json")
+    // History: newest blocks older on the same track; Windows timestamps read.
+    let history = TagHistory(directory: dir)
+    let first = TagHistoryEntry(summary: "one", items: [TagHistoryItem(path: "p1"), TagHistoryItem(path: "p2")])
+    let second = TagHistoryEntry(summary: "two", items: [TagHistoryItem(path: "P2")])
+    try history.add(first); try history.add(second)
+    check(history.undoBlocker(first) != nil && history.undoBlocker(second) == nil, "history: a newer change on the same track blocks undo")
+    second.undone = true; try history.save()
+    check(TagHistory(directory: dir).entries.count == 2 && history.undoBlocker(first) == nil, "history: after undoing the newer change the older one can be undone")
+    let winJson = #"[{"Id":"abc","Time":"2026-12-08T10:00:00.1234567+03:00","Files":false,"Summary":"w","Undone":false,"BackupRemoved":false,"Items":[{"Path":"C:\\M\\a.flac","Before":{"Title":"T"},"OriginalHash":"","EditedHash":"","Backup":"","AudioStart":0,"AudioEnd":0,"FullCopy":false}]}]"#
+    let winDir = dir + "/win"; try FileManager.default.createDirectory(atPath: winDir, withIntermediateDirectories: true)
+    try winJson.write(toFile: winDir + "/tag-history.json", atomically: true, encoding: .utf8)
+    let wh = TagHistory(directory: winDir)
+    check(wh.loadError.isEmpty && wh.entries.first?.time == Date(timeIntervalSince1970: 1796713200.123) && wh.entries.first?.items.first?.before?.title == "T", "history: a Windows tag-history.json is read (7-digit fractions, offset)")
+    // Moves are found by content fingerprint; ambiguous ones are left alone.
+    func sig(_ p: String, _ s: String) -> Track { let x = Track(); x.path = p; x.fileSignature = s; return x }
+    let moves = TrackRelocation.moves(gone: [sig("/old/a", "S1"), sig("/old/b", "S2"), sig("/old/c", "S3")], added: [sig("/new/a", "S1"), sig("/new/b1", "S2"), sig("/new/b2", "S2")])
+    check(moves == ["/old/a": "/new/a"], "tags: moved files are matched by fingerprint, duplicates are not guessed")
+
+    // Safe FLAC writing on a synthetic file.
+    let flac = try makeFlac(dir, "Synthetic")
+    let originalHash = try TagFileWriter.fileHash(flac)
+    let region = TagFileWriter.audioRegion(flac)!
+    let audioBefore = FileManager.default.contents(atPath: flac)!.subdata(in: Int(region.start)..<Int(region.end))
+    var change = TagValues(); change.title = "Yeni başlık"; change.artist = "Ayşe; Ömer"; change.genre = "Türkü"; change.year = "1997"; change.number = 3
+    let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 1, count: 200)
+    try jpeg.write(to: URL(fileURLWithPath: dir + "/cover.jpg")); change.cover = dir + "/cover.jpg"
+    let backups = dir + "/tag-backups/e1"
+    let outcome = TagFileWriter.write(flac, change, backupFolder: backups, index: 0)
+    check(outcome.written, "flac: tags written (\(outcome.message))")
+    let reread = try await MetadataReader.read(flac, covers: dir + "/covers")
+    check(reread.title == "Yeni başlık" && reread.artist == "Ayşe / Ömer" && TagFields.genres(reread) == ["Türkü"] && TagFields.yearText(reread) == "1997" && reread.number == 3, "flac: values read back (\(reread.title) | \(reread.artist))")
+    let newRegion = TagFileWriter.audioRegion(flac)!
+    check(FileManager.default.contents(atPath: flac)!.subdata(in: Int(newRegion.start)..<Int(newRegion.end)) == audioBefore, "flac: audio frames are byte-identical after the write")
+    check(TagFileWriter.streamInfo(flac) != nil && FileManager.default.fileExists(atPath: backups + "/0.head") && FileManager.default.fileExists(atPath: backups + "/0.tail"), "flac: STREAMINFO kept and the original tag regions backed up")
+    check(!(try FileManager.default.contentsOfDirectory(atPath: dir)).contains { $0.hasSuffix(".tmp") }, "flac: no work copy left beside the file")
+    // Second edit on the now-tagged file replaces values instead of adding them.
+    var again = TagValues(); again.artist = "Tek sanatçı"; again.year = ""
+    let second2 = TagFileWriter.write(flac, again, backupFolder: dir + "/tag-backups/e2", index: 0)
+    let reread2 = try await MetadataReader.read(flac, covers: dir + "/covers")
+    check(second2.written && reread2.artist == "Tek sanatçı" && TagFields.yearText(reread2).isEmpty && reread2.title == "Yeni başlık", "flac: a second edit replaces and clears values")
+    // Undo restores the exact original bytes, newest first.
+    let undo2 = TagFileWriter.restore(second2.item!, backupFolder: dir + "/tag-backups/e2"), undo1 = TagFileWriter.restore(outcome.item!, backupFolder: backups)
+    let restoredHash = try TagFileWriter.fileHash(flac)
+    check(undo2 == nil && undo1 == nil && restoredHash == originalHash, "flac: undo restores the original file byte for byte")
+    // A file changed by someone else after the edit is not restored.
+    let third = TagFileWriter.write(flac, change, backupFolder: dir + "/tag-backups/e3", index: 0)
+    let h = FileHandle(forWritingAtPath: flac)!; try h.seekToEnd(); try h.write(contentsOf: Data([0])); try h.close()
+    check(third.written && TagFileWriter.restore(third.item!, backupFolder: dir + "/tag-backups/e3") != nil, "flac: undo refuses a file changed after Faemyr's edit")
+    // Refusals: other formats, read-only files.
+    let mp3 = dir + "/x.mp3"; try Data([0xFF, 0xFB, 0x90, 0x00]).write(to: URL(fileURLWithPath: mp3))
+    check(!TagFileWriter.write(mp3, change, backupFolder: dir + "/b", index: 0).written, "flac: other formats are not written on macOS")
+    let ro = try makeFlac(dir, "ReadOnly", seconds: 0.5); try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: ro)
+    let roHash = try TagFileWriter.fileHash(ro)
+    let roWritten = TagFileWriter.write(ro, change, backupFolder: dir + "/b2", index: 0).written, roAfter = try TagFileWriter.fileHash(ro)
+    check(!roWritten && roAfter == roHash, "flac: a read-only file is left alone")
+    try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: ro)
+
+    // Cover search: only album and artist go to MusicBrainz, with the app's user agent; images from Cover Art Archive.
+    let fake = FakeHTTP()
+    let mbid = "f5093c06-23e3-404f-aeaa-40f72885ee3a"
+    let client = CoverArtClient(transport: { r in
+        let (d, c, _) = try fake.handle(r)
+        if r.url?.host == "musicbrainz.org" { return (Data(#"{"release-groups":[{"id":"\#(mbid)","title":"Album","first-release-date":"1997-05-01","primary-type":"Album","artist-credit":[{"name":"Ayşe","joinphrase":" & "},{"name":"Ömer"}]},{"id":"bad"}]}"#.utf8), 200) }
+        return (r.url!.path.hasSuffix("-250") ? jpeg : d, r.url!.path.hasSuffix("-250") ? 200 : 404)
+    })
+    let started = Date()
+    let found = try await client.search(album: "Album: \"Live\"", artist: "Ayşe")
+    _ = try await client.search(album: "Album", artist: "")
+    let elapsed = Date().timeIntervalSince(started)
+    let img = try await client.image(mbid, size: 250), missing = try await client.image(mbid, size: 1200)
+    let ua = fake.requests.first?.value(forHTTPHeaderField: "User-Agent") ?? ""
+    check(found.count == 1 && found[0].artist == "Ayşe & Ömer" && found[0].year == "1997" && img == jpeg && missing == nil, "cover: candidates parsed, invalid ids skipped, missing cover is nil")
+    check(ua.hasPrefix("Faemyr/") && ua.contains("github.com/berkcankara/FAEMYR") && !ua.contains("@"), "cover: user agent names the app and the repository only")
+    check(client.requests.allSatisfy { $0.hasPrefix("https://musicbrainz.org/") || $0.hasPrefix("https://coverartarchive.org/") } && client.requests[0].contains("releasegroup%3A%22Album%5C%3A%20%5C%22Live%5C%22%22"), "cover: requests go only to MusicBrainz and Cover Art Archive, query escaped (\(client.requests[0]))")
+    check(elapsed >= 0.95, "cover: MusicBrainz requests are spaced one second apart (\(String(format: "%.2f", elapsed)) s)")
+
+    // Scrobbling rule and session.
+    let song = Track(); song.path = dir + "/Moved/Song.flac"; song.title = "File title"; song.artist = "File artist"; song.albumArtist = "File artist"; song.album = "Album"; song.seconds = 600; song.number = 2
+    song.fields = [MetadataField("Vorbis / MUSICBRAINZ_TRACKID", "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"), MetadataField("ID3 / MusicBrainz Artist Id", "11111111-2222-3333-4444-555555555555/66666666-7777-8888-9999-000000000000")]
+    check(ScrobbleRule.threshold(600) == 240 && ScrobbleRule.threshold(100) == 50 && !ScrobbleRule.eligible({ let x = Track(); x.artist = "a"; x.title = "b"; x.seconds = 30; return x }()), "scrobble: half or four minutes; 30 s and shorter never count")
+    let session = ScrobbleSession(song)
+    let s1 = session.update(listened: 1), s2 = session.update(listened: 2.5), s3 = session.update(listened: 239), s4 = session.update(listened: 240), s5 = session.update(listened: 500)
+    check(!s1.nowPlaying && s2.nowPlaying && !s3.nowPlaying && !s3.scrobble && s4.scrobble && !s5.scrobble && !s5.nowPlaying, "scrobble: now playing after 2 s and the scrobble at the threshold, each once")
+    store.apply(song)   // the moved file's app-only edit (title "Edited")
+    let item = ScrobbleRule.from(song, started: Date(timeIntervalSince1970: 1_800_000_000))
+    check(item.title == "Edited" && item.albumArtist.isEmpty && item.recordingId == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" && item.artistIds?.count == 2 && item.started == 1_800_000_000, "scrobble: sends the app-only title and MusicBrainz ids")
+
+    // ScrobbleCenter against a fake endpoint, with an in-memory token store.
+    let sdir = dir + "/scrobble"; try FileManager.default.createDirectory(atPath: sdir, withIntermediateDirectories: true)
+    let http = FakeHTTP(), clock = Clock(), tokens = MemoryTokenStore()
+    let transport: ScrobbleTransport = { try http.handle($0) }
+    let center = ScrobbleCenter(directory: sdir, tokens: tokens, transport: transport, clock: { clock.now })
+    await center.enqueue(item); await center.nowPlaying(item); await center.send()
+    let pending0 = await center.pendingCount
+    check(pending0 == 0 && http.requests.isEmpty, "scrobble: nothing is queued or sent before an account is connected")
+    http.reply = { r in r.url!.path == "/1/validate-token" ? (Data(#"{"valid":true,"user_name":"tester"}"#.utf8), 200, [:]) : (Data(#"{"status":"ok"}"#.utf8), 200, [:]) }
+    let user = try await center.connect(token: "  secret-token  ")
+    let settingsText = String(decoding: FileManager.default.contents(atPath: sdir + "/scrobble-settings.json") ?? Data(), as: UTF8.self)
+    check(user == "tester" && tokens.read() == "secret-token" && !settingsText.contains("secret-token") && http.requests.last?.value(forHTTPHeaderField: "Authorization") == "Token secret-token", "scrobble: token validated, kept in the token store, never in the settings file")
+    http.reply = { _ in throw URLError(.notConnectedToInternet) }
+    var older = item; older.started -= 600; older.title = "Older"
+    await center.enqueue(item); await center.enqueue(item); await center.enqueue(older)
+    await center.send()
+    let st = await center.status()
+    let pending2 = await center.pendingCount
+    check(pending2 == 2 && st.retryAt != nil && st.problem != nil, "scrobble: offline listens wait in the queue (deduplicated) with a backoff")
+    let restarted = ScrobbleCenter(directory: sdir, tokens: tokens, transport: transport, clock: { clock.now })
+    let rp = await restarted.pendingCount, ri = await restarted.items
+    check(rp == 2 && ri.allSatisfy { $0.pending == .listenBrainz }, "scrobble: the queue file survives a restart")
+    http.clear()
+    http.reply = { _ in (Data(#"{"status":"ok"}"#.utf8), 200, [:]) }
+    await center.send()
+    check(http.requests.isEmpty, "scrobble: no retry before the backoff ends")
+    clock.now += 120; await center.send()
+    let body = http.bodies.first ?? ""
+    let pendingSent = await center.pendingCount
+    check(pendingSent == 0 && !FileManager.default.fileExists(atPath: sdir + "/scrobble-queue.json") && body.contains("\"listen_type\":\"import\"") && body.contains("\"listened_at\":1799999400") && !body.contains(dir) && !body.contains(".flac"), "scrobble: queue sent oldest first after the backoff; no paths in the payload")
+    check(body.range(of: "\"track_name\":\"Older\"")!.lowerBound < body.range(of: "\"track_name\":\"Edited\"")!.lowerBound, "scrobble: oldest listen first")
+    // Rate limit, a refused listen in a batch, and a revoked token.
+    http.reply = { _ in (Data(), 429, ["retry-after": "30"]) }
+    var x1 = item; x1.started += 1000; await center.enqueue(x1); await center.send()
+    let limited = await center.status()
+    check(limited.retryAt.map { abs($0.timeIntervalSince(clock.now) - 30) < 1 } == true, "scrobble: 429 waits as long as the service asks")
+    clock.now += 31
+    var bad = item; bad.started += 2000; bad.title = "Bad"; await center.enqueue(bad)
+    http.reply = { r in String(decoding: r.httpBody ?? Data(), as: UTF8.self).contains("\"import\"") || String(decoding: r.httpBody ?? Data(), as: UTF8.self).contains("Bad") ? (Data(#"{"error":"bad"}"#.utf8), 400, [:]) : (Data("{}".utf8), 200, [:]) }
+    await center.send()
+    let afterBatch = await center.status()
+    let pendingBatch = await center.pendingCount
+    check(pendingBatch == 0 && afterBatch.dropped == 1, "scrobble: a refused batch is retried one by one; only the bad listen is dropped")
+    http.reply = { _ in (Data(), 401, [:]) }
+    var x2 = item; x2.started += 3000; await center.enqueue(x2); await center.send()
+    let revoked = await center.status(), pendingRevoked = await center.pendingCount
+    check(revoked.reconnect && pendingRevoked == 1, "scrobble: a revoked token asks to reconnect and keeps the listen")
+    await center.disconnect()
+    let pendingGone = await center.pendingCount, stillConnected = await center.connected
+    check(tokens.read() == nil && pendingGone == 0 && !stillConnected, "scrobble: disconnect forgets the token and the listens waiting for it")
+}
 // Album quality tiers (AlbumQualityTests.cs essentials)
 do {
     func t(_ codec: String, _ bits: Int, _ rate: Int) -> Track { let x = Track(); x.codec = codec; x.bits = bits; x.sampleRate = rate; x.path = "/a." + codec; return x }

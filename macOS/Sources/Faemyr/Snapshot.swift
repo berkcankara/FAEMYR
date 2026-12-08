@@ -29,15 +29,21 @@ import FaemyrCore
             case "album": if let k = model.library.first?.albumKey { model.openAlbum(k) }
             case "artist": if let a = model.library.first?.artist { model.openArtist(a) }
             case "fullscreen": model.fullscreen = true
-            case "settings": break
+            case "settings", "tageditor", "taghistory", "coversearch": break
             default: model.navigate(view)
             }
             if let sec = value("--section") { model.settingsSection = sec }
             if let q = value("--search") { model.search = q; model.searchFocused = true; model.updateSearchResults() }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
-            let root: AnyView = view == "settings"
-                ? AnyView(SettingsView(close: { _ in }).environment(model))
-                : AnyView(MainWindowView().environment(model))
+            let albumTracks = AlbumDiscs.order(model.library.filter { $0.albumKey == (model.library.first?.albumKey ?? "") })
+            let root: AnyView
+            switch view {
+            case "settings": root = AnyView(SettingsView(close: { _ in }).environment(model))
+            case "tageditor": root = AnyView(TagEditorView(tracks: args.contains("--single") ? Array(albumTracks.prefix(1)) : albumTracks, close: {}).environment(model).environment(\.theme, model.theme))
+            case "taghistory": root = AnyView(TagHistoryView(close: {}).environment(model).environment(\.theme, model.theme))
+            case "coversearch": root = AnyView(CoverSearchView(albumKey: albumTracks.first?.albumKey ?? "", album: albumTracks.first?.album ?? "", artist: albumTracks.first?.albumArtist ?? "", close: {}).environment(model).environment(\.theme, model.theme))
+            default: root = AnyView(MainWindowView().environment(model))
+            }
             let host = NSHostingView(rootView: root.frame(width: size.width, height: size.height))
             host.frame = NSRect(origin: .zero, size: size)
             let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)

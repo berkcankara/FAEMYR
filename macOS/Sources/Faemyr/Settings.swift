@@ -49,7 +49,7 @@ import FaemyrCore
 struct SettingsView: View {
     @Environment(AppModel.self) var model
     let close: (Bool) -> Void
-    let sections = [("colors", "Renkler"), ("layout", "Düzen"), ("typography", "Yazı ve kartlar"), ("player", "Oynatıcı"), ("desktop", "Masaüstü oynatıcı"), ("artistPhotos", "Sanatçı görselleri"), ("panel", "Sağ panel"), ("lyrics", "Şarkı sözleri"), ("audio", "Ses"), ("equalizer", "Ekolayzır"), ("library", "Müzik arşivi")]
+    let sections = [("colors", "Renkler"), ("layout", "Düzen"), ("typography", "Yazı ve kartlar"), ("player", "Oynatıcı"), ("desktop", "Masaüstü oynatıcı"), ("artistPhotos", "Sanatçı görselleri"), ("panel", "Sağ panel"), ("lyrics", "Şarkı sözleri"), ("audio", "Ses"), ("equalizer", "Ekolayzır"), ("library", "Müzik arşivi"), ("accounts", "Hesaplar")]
     var body: some View {
         @Bindable var model = model
         let theme = model.theme
@@ -79,6 +79,7 @@ struct SettingsView: View {
                         case "audio": AudioSettings()
                         case "equalizer": EqualizerSettings()
                         case "library": LibrarySettings()
+                        case "accounts": ScrobbleSettingsView()
                         default: ColorSettings()
                         }
                     }
@@ -463,6 +464,34 @@ struct LibrarySettings: View {
                     .font(.system(size: 12)).foregroundStyle(theme.muted).padding(.top, 8)
             }
             Button(tr("Veri klasörünü Finder’da göster")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: Paths.data)]) }.buttonStyle(FButtonStyle()).padding(.top, 8)
+            TagSettings().padding(.top, 18)
+        }
+    }
+}
+
+/// LibrarySettings.cs "Etiketler" group: app-only switch (saved at once, like Windows) and the edit history.
+struct TagSettings: View {
+    @Environment(AppModel.self) var model
+    @Local private var appOnly = TagEditingPreferences.load().appOnly
+    var body: some View {
+        let theme = model.theme
+        VStack(alignment: .leading, spacing: 8) {
+            Text(tr("Etiketler")).font(.system(size: 17, weight: .bold))
+            FSwitch(title: tr("Etiketleri yalnızca Faemyr'de değiştir"), isOn: Binding(get: { appOnly }, set: { v in
+                appOnly = v; var p = TagEditingPreferences(); p.appOnly = v; p.save()
+            }))
+            .accessibilityLabel(tr("Etiketleri yalnızca Faemyr'de değiştir (müzik dosyalarına yazma)"))
+            .help(tr("Açıkken (varsayılan) etiket düzenleyicideki ve kapak aramasındaki her değişiklik yalnızca Faemyr'in arşivinde tutulur; müzik dosyaların hiç değişmez ve bu değişiklikler başka uygulamalarda görünmez. Kapatırsan etiket düzenleyicideki “Müzik dosyalarına yaz” anahtarı kullanılabilir olur; dosyaya yazmayı yine her düzenlemede ayrıca seçmen gerekir. macOS sürümü şimdilik yalnızca FLAC dosyalarına yazar; diğer biçimlerdeki değişiklikler Faemyr'de kalır."))
+            Text(tr("Açıkken müzik dosyaların hiç değişmez; düzenlemeler Faemyr'in arşivinde tutulur.")).font(.system(size: 12)).foregroundStyle(theme.muted)
+            if !appOnly {
+                Text(tr("macOS sürümü şimdilik yalnızca FLAC dosyalarına yazar. MP3, M4A ve WavPack düzenlemeleri, güvenle yazılabildiği doğrulanana kadar yalnızca Faemyr'de tutulur."))
+                    .font(.system(size: 12)).foregroundStyle(theme.accent).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 12) {
+                Button(tr("Etiket geçmişi…")) { TagHistoryWindow.open(model) }.buttonStyle(FButtonStyle())
+                Text(model.tagOverrides.count == 0 ? tr("Yalnızca Faemyr'de geçerli bir etiket değişikliği yok.") : trn("{0:N0} parçada yalnızca Faemyr'de geçerli etiket değişikliği var.", model.tagOverrides.count))
+                    .font(.system(size: 12)).foregroundStyle(theme.muted)
+            }.padding(.top, 4)
         }
     }
 }

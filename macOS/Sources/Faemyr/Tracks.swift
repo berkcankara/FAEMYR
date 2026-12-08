@@ -280,6 +280,8 @@ struct TrackMenu: View {
             Button(tr("＋ Yeni çalma listesi…")) { PlaylistEditor.open(model, existing: nil, smart: false, initial: sel) }
         }
         Button(tr("Albümü aç")) { model.openTrackAlbum(t) }
+        Button(sel.count > 1 ? trn("Seçili {0} parçanın etiketlerini düzenle…", sel.count) : tr("Etiketleri düzenle…")) { model.editTags(sel) }
+            .disabled(model.tagWorkBusy)
         Button(tr("Finder’da göster")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: t.audioPath)]) }
         if model.view == "queue" { Button(tr("Kuyruğu temizle")) { model.clearQueue() } }
         if model.view == "playlist", let current = model.currentPlaylist, current.smartQuery == nil {

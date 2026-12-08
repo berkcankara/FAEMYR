@@ -259,6 +259,19 @@ public enum DataBackup {
         "playback-settings.json", "equalizer.json", "lyrics-settings.json", "visualizer.json", "artist-photo-settings.json", "album-sort.json",
         "panel-settings.json", "signal-display.json", "desktop-player.json", "tag-editing.json", "scrobble-settings.json", "listening-log.jsonl"]
 
+    /// Behaviour keys taken from a Windows file whose other fields are account state. Windows encrypts the
+    /// ListenBrainz token and the Last.fm session with DPAPI (useless here), and its user names describe the Windows
+    /// connection: only these keys are merged into the Mac's own file, whose account fields stay as they are.
+    static let portableKeys: [String: Set<String>] = ["scrobble-settings.json": ["NowPlaying"]]
+
+    static func mergePortable(_ name: String, windows: Data, mac: Data?) -> Data? {
+        guard let keys = portableKeys[name.lowercased()] else { return windows }
+        guard let incoming = try? JSONSerialization.jsonObject(with: windows) as? [String: Any] else { return nil }
+        var merged = mac.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        for key in keys { if let v = incoming[key] { merged[key] = v } }
+        return try? JSONSerialization.data(withJSONObject: merged, options: [.prettyPrinted, .sortedKeys])
+    }
+
     /// What a restore of `path` would put in place, after validation.
     public static func restorePlan(_ path: String) throws -> (fromWindows: Bool, restored: [String], skipped: [String]) {
         let m = try validateBackup(path)
@@ -437,6 +450,11 @@ public enum DataBackup {
             for name in files {
                 let source = (stage as NSString).appendingPathComponent(name)
                 let destination = (data as NSString).appendingPathComponent(name)
+                if manifest.fromWindows, portableKeys[name.lowercased()] != nil {
+                    guard let raw = FileManager.default.contents(atPath: source),
+                          let merged = mergePortable(name, windows: raw, mac: FileManager.default.contents(atPath: destination)) else { continue }
+                    try merged.write(to: URL(fileURLWithPath: source))
+                }
                 _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: destination), withItemAt: URL(fileURLWithPath: source))
                     ?? { try FileManager.default.moveItem(atPath: source, toPath: destination); return nil }()
                 for side in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: destination + side) }

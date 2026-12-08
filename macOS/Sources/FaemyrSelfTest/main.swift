@@ -683,18 +683,26 @@ do {
     let macDb = SHA256Hex(FileManager.default.contents(atPath: data + "/library.db")!)
     try "{\"Tracks\":[\"D:\\\\Music\\\\a.flac\"]}".write(toFile: data + "/favorites.json", atomically: true, encoding: .utf8)
     let macFavorites = SHA256Hex(FileManager.default.contents(atPath: data + "/favorites.json")!)
+    try "{\"NowPlaying\":true,\"ListenBrainzUser\":\"mac-user\"}".write(toFile: data + "/scrobble-settings.json", atomically: true, encoding: .utf8)
+    try? FileManager.default.removeItem(atPath: data + "/scrobble-queue.json")
+    let windowsScrobble = Data(#"{"NowPlaying":false,"ListenBrainzUser":"win-user","ListenBrainzToken":"AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA-dpapi","LastFmUser":"win","LastFmSession":"AQAAANCMnd8-dpapi","LastFmReconnect":false}"#.utf8)
     let windows = DataBackup.folder(data) + "/faemyr-backup-20261201-100000-v0.10.55.zip"
-    try craftZip(windows, [("manifest.json", manifestData(["library.db", "favorites.json", "session.json", "player-settings.json", "listening-log.jsonl"], app: nil), file, nil),
+    try craftZip(windows, [("manifest.json", manifestData(["library.db", "favorites.json", "session.json", "player-settings.json", "listening-log.jsonl", "scrobble-settings.json", "scrobble-queue.json"], app: nil), file, nil),
                            ("library.db", Data("not the mac database".utf8), file, nil), ("favorites.json", Data("{\"Tracks\":[\"D:\\\\x.flac\"]}".utf8), file, nil),
                            ("session.json", Data("{\"TrackPath\":\"D:\\\\x.flac\"}".utf8), file, nil), ("player-settings.json", Data("{\"Volume\":0.75}".utf8), file, nil),
-                           ("listening-log.jsonl", Data("{}\n".utf8), file, nil)])
+                           ("listening-log.jsonl", Data("{}\n".utf8), file, nil), ("scrobble-settings.json", windowsScrobble, file, nil),
+                           ("scrobble-queue.json", Data(#"[{"Artist":"a","Title":"b"}]"#.utf8), file, nil)])
     let plan = try DataBackup.restorePlan(windows)
-    check(plan.fromWindows && Set(plan.restored) == ["player-settings.json", "listening-log.jsonl"] && Set(plan.skipped) == ["library.db", "favorites.json", "session.json"], "restore: a Windows backup plans only path-free files")
+    check(plan.fromWindows && Set(plan.restored) == ["player-settings.json", "listening-log.jsonl", "scrobble-settings.json"] && Set(plan.skipped) == ["library.db", "favorites.json", "session.json", "scrobble-queue.json"], "restore: a Windows backup plans only path-free files")
     check(DataBackup.list(data).contains { $0.path == windows && $0.fromWindows }, "restore: the list marks a Windows backup")
     check((try? DataBackup.scheduleRestore(windows, data: data)) != nil && DataBackup.applyPendingRestore(data) != nil, "restore: a Windows backup is accepted")
     check(SHA256Hex(FileManager.default.contents(atPath: data + "/library.db")!) == macDb && SHA256Hex(FileManager.default.contents(atPath: data + "/favorites.json")!) == macFavorites
           && !FileManager.default.fileExists(atPath: data + "/session.json") && String(decoding: FileManager.default.contents(atPath: data + "/player-settings.json")!, as: UTF8.self).contains("0.75"),
           "restore: a Windows backup never replaces library.db or path-keyed files; settings come back")
+    let scrobbleAfter = String(decoding: FileManager.default.contents(atPath: data + "/scrobble-settings.json")!, as: UTF8.self)
+    check(scrobbleAfter.contains("\"NowPlaying\" : false") && scrobbleAfter.contains("mac-user") && !scrobbleAfter.contains("win") && !scrobbleAfter.contains("dpapi") && !scrobbleAfter.contains("LastFm"),
+          "restore: from Windows scrobble settings only NowPlaying comes over; no Windows account, token or session blob")
+    check(!FileManager.default.fileExists(atPath: data + "/scrobble-queue.json"), "restore: the Windows scrobble queue is never brought over")
     do { _ = try DataBackup.zipEntries(data + "/player-settings.json"); check(false, "arbitrary file must be refused") }
     catch { check(error.localizedDescription.contains("Faemyr"), "restore: an arbitrary file is refused with a clear message") }
 

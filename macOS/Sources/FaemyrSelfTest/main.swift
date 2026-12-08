@@ -679,6 +679,22 @@ do {
     try craftZip(legit, [("manifest.json", manifestData(["player-settings.json"], app: nil), file, nil), ("player-settings.json", Data("{\"Volume\":0.25}".utf8), file, nil)])
     check((try? DataBackup.scheduleRestore(legit, data: data)) != nil && DataBackup.applyPendingRestore(data) != nil
           && String(decoding: FileManager.default.contents(atPath: data + "/player-settings.json")!, as: UTF8.self).contains("0.25"), "restore: a well-formed backup (Windows manifest without App) still restores")
+    // A Windows backup: only path-free files come back; library.db and path-keyed files never replace the Mac's.
+    let macDb = SHA256Hex(FileManager.default.contents(atPath: data + "/library.db")!)
+    try "{\"Tracks\":[\"D:\\\\Music\\\\a.flac\"]}".write(toFile: data + "/favorites.json", atomically: true, encoding: .utf8)
+    let macFavorites = SHA256Hex(FileManager.default.contents(atPath: data + "/favorites.json")!)
+    let windows = DataBackup.folder(data) + "/faemyr-backup-20261201-100000-v0.10.55.zip"
+    try craftZip(windows, [("manifest.json", manifestData(["library.db", "favorites.json", "session.json", "player-settings.json", "listening-log.jsonl"], app: nil), file, nil),
+                           ("library.db", Data("not the mac database".utf8), file, nil), ("favorites.json", Data("{\"Tracks\":[\"D:\\\\x.flac\"]}".utf8), file, nil),
+                           ("session.json", Data("{\"TrackPath\":\"D:\\\\x.flac\"}".utf8), file, nil), ("player-settings.json", Data("{\"Volume\":0.75}".utf8), file, nil),
+                           ("listening-log.jsonl", Data("{}\n".utf8), file, nil)])
+    let plan = try DataBackup.restorePlan(windows)
+    check(plan.fromWindows && Set(plan.restored) == ["player-settings.json", "listening-log.jsonl"] && Set(plan.skipped) == ["library.db", "favorites.json", "session.json"], "restore: a Windows backup plans only path-free files")
+    check(DataBackup.list(data).contains { $0.path == windows && $0.fromWindows }, "restore: the list marks a Windows backup")
+    check((try? DataBackup.scheduleRestore(windows, data: data)) != nil && DataBackup.applyPendingRestore(data) != nil, "restore: a Windows backup is accepted")
+    check(SHA256Hex(FileManager.default.contents(atPath: data + "/library.db")!) == macDb && SHA256Hex(FileManager.default.contents(atPath: data + "/favorites.json")!) == macFavorites
+          && !FileManager.default.fileExists(atPath: data + "/session.json") && String(decoding: FileManager.default.contents(atPath: data + "/player-settings.json")!, as: UTF8.self).contains("0.75"),
+          "restore: a Windows backup never replaces library.db or path-keyed files; settings come back")
     do { _ = try DataBackup.zipEntries(data + "/player-settings.json"); check(false, "arbitrary file must be refused") }
     catch { check(error.localizedDescription.contains("Faemyr"), "restore: an arbitrary file is refused with a clear message") }
 

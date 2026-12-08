@@ -256,7 +256,7 @@ struct MaintenanceSettings: View {
                         let active = selected == b.path
                         HStack {
                             Text(Self.date.string(from: b.created)).font(.system(size: 13, weight: active ? .semibold : .regular))
-                            Text("v" + b.version + " · " + reasonLabel(b.reason)).font(.system(size: 12)).foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
+                            Text("v" + b.version + " · " + reasonLabel(b.reason) + (b.fromWindows ? " · Windows" : "")).font(.system(size: 12)).foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
                             Spacer()
                             Text(ByteCountFormatter.string(fromByteCount: b.bytes, countStyle: .file)).font(.system(size: 12)).foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
                         }
@@ -313,7 +313,11 @@ struct MaintenanceSettings: View {
 
     var restoreMessage: String {
         guard let b = backups.first(where: { $0.path == selected }) else { return "" }
-        return trn("{0} tarihli yedek geri yüklensin mi? Çalma durdurulur ve Faemyr yeniden başlar. Şu anki durum önce ayrıca yedeklenir; bu yedekte olmayan dosyalar olduğu gibi kalır.", Self.date.string(from: b.created))
+        var text = trn("{0} tarihli yedek geri yüklensin mi? Çalma durdurulur ve Faemyr yeniden başlar. Şu anki durum önce ayrıca yedeklenir; bu yedekte olmayan dosyalar olduğu gibi kalır.", Self.date.string(from: b.created))
+        if b.fromWindows {
+            text += "\n\n" + tr("Bu yedek Windows'ta alınmış. Yalnızca dosya yolu içermeyen ayarlar, ekolayzır, scrobble ayarları ve dinleme günlüğü geri yüklenir. Arşiv veritabanı (puanlar, çalma sayıları), çalma listeleri, favoriler, kuyruk, dinleme geçmişi ve etiket düzenlemeleri Windows yollarına bağlı olduğu için atlanır; bu Mac'teki halleri korunur.")
+        }
+        return text
     }
 
     func reasonLabel(_ r: String) -> String {

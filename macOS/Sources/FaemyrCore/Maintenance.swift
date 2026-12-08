@@ -222,6 +222,8 @@ public enum UpdateChecker {
 public struct BackupInfo: Identifiable, Sendable {
     public var id: String { path }
     public let path: String, created: Date, version: String, reason: String, bytes: Int64
+    /// Made by the Windows app: only path-free files are restored from it (see DataBackup.portableFiles).
+    public var fromWindows = false
 }
 
 /// Daily compressed copies of what cannot be rebuilt from the music files: the library database (ratings, play counts),
@@ -242,8 +244,27 @@ public enum DataBackup {
 
     struct Manifest: Codable {
         var app: String? = AppBrand.name
+        var platform: String? = "macOS"
         var created: Date; var version: String?; var reason: String?; var files: [String] = []
-        enum CodingKeys: String, CodingKey { case app = "App", created = "Created", version = "Version", reason = "Reason", files = "Files" }
+        enum CodingKeys: String, CodingKey { case app = "App", platform = "Platform", created = "Created", version = "Version", reason = "Reason", files = "Files" }
+        /// Windows manifests carry neither App nor Platform.
+        var fromWindows: Bool { platform.map { $0 != "macOS" } ?? (app == nil) }
+    }
+
+    /// Files of a Windows backup that hold no file paths, device ids or Windows versions and so mean the same on a
+    /// Mac. The library database, session, queue, playlists, favourites (track paths), play history and tag edits
+    /// are keyed by Windows paths (D:\Music\…) and are skipped; so are audio-settings.json (a Windows device id)
+    /// and update-settings.json (Windows release numbers).
+    public static let portableFiles: Set<String> = ["appearance.json", "theme.json", "language.json", "interface-settings.json", "player-settings.json",
+        "playback-settings.json", "equalizer.json", "lyrics-settings.json", "visualizer.json", "artist-photo-settings.json", "album-sort.json",
+        "panel-settings.json", "signal-display.json", "desktop-player.json", "tag-editing.json", "scrobble-settings.json", "listening-log.jsonl"]
+
+    /// What a restore of `path` would put in place, after validation.
+    public static func restorePlan(_ path: String) throws -> (fromWindows: Bool, restored: [String], skipped: [String]) {
+        let m = try validateBackup(path)
+        let files = m.files.filter { $0 != "manifest.json" }
+        guard m.fromWindows else { return (false, files, []) }
+        return (true, files.filter { portableFiles.contains($0.lowercased()) }, files.filter { !portableFiles.contains($0.lowercased()) })
     }
 
     /// A restore never trusts the archive: the central directory is read here (not by an extractor) and the whole
@@ -327,7 +348,7 @@ public enum DataBackup {
             let p = (dir as NSString).appendingPathComponent(n)
             guard let m = manifest(p) else { return nil }
             let size = ((try? FileManager.default.attributesOfItem(atPath: p))?[.size] as? Int64) ?? 0
-            return BackupInfo(path: p, created: m.created, version: m.version ?? "", reason: m.reason ?? "", bytes: size)
+            return BackupInfo(path: p, created: m.created, version: m.version ?? "", reason: m.reason ?? "", bytes: size, fromWindows: m.fromWindows)
         }.sorted { $0.created > $1.created }
     }
 
@@ -408,7 +429,8 @@ public enum DataBackup {
                       URL(fileURLWithPath: full).resolvingSymlinksInPath().path.hasPrefix(base), allowed.contains(relative.lowercased()) else {
                     throw MetadataError.message(tr("Bu dosya geçerli bir Faemyr yedeği değil.") + " (" + relative + ")")
                 }
-                if relative != "manifest.json" { files.append(relative) }
+                // A Windows backup brings only its path-free files.
+                if relative != "manifest.json", !manifest.fromWindows || portableFiles.contains(relative.lowercased()) { files.append(relative) }
             }
             // 3. Only now: back up the current state, then put the files in place.
             try create("before-restore", data: data)

@@ -183,6 +183,9 @@ public final class ListeningStore {
         dirty = true
     }
     public func save() { guard dirty else { return }; try? PlayerJson.write(path, entries); dirty = false }
+    /// Per-track totals keyed by lowercased path.
+    public var all: [String: ListeningStats] { entries }
+    public func stats(_ path: String) -> ListeningStats? { entries[path.lowercased()] }
 }
 
 // MARK: - PlaybackOrder.cs

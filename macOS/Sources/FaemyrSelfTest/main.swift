@@ -170,6 +170,21 @@ do {
     check(dsd.isDsd && AudioEngine.crossfadeApplies(pcm, dsd, seconds: 6), "crossfade rule itself is format-neutral; AudioEngine.crossfade refuses DSD (checked below)")
     check(!AudioEngine().crossfade(to: dsd, seconds: 6), "AudioEngine.crossfade refuses a DSD track (and never runs while nothing plays)")
 }
+// Listening log and statistics core (ListeningStatsTests.cs essentials), isolated temp directory.
+do {
+    let dir = NSTemporaryDirectory() + "faemyr-selftest-log-" + UUID().uuidString
+    let log = PlayLog(directory: dir)
+    let t = Track(); t.path = "/m/a.flac"; t.title = "A"; t.artist = "Above & Beyond"; t.album = "X"; t.albumArtist = "Above & Beyond"; t.seconds = 200
+    log.add(.from(t, started: Date(), seconds: 120, counted: true)); try log.save()
+    try FileHandle(forWritingTo: URL(fileURLWithPath: log.path)).seekToEnd()
+    let h = try FileHandle(forWritingTo: URL(fileURLWithPath: log.path)); try h.seekToEnd(); try h.write(contentsOf: Data("{\"t\":12,\"p\"".utf8)); try h.close()
+    let reread = PlayLog(directory: dir); reread.add(.from(t, started: Date(), seconds: 60, counted: false)); try reread.save()
+    let again = PlayLog(directory: dir).allEvents
+    check(again.count == 2 && again[0].seconds == 120 && again[1].counted == false, "play log appends, skips a cut-off line, starts a fresh line")
+    let sum = ListeningStatistics.compute(library: [t], totals: [:], log: again, range: .last30Days, now: Date())
+    check(sum.plays == 1 && abs(sum.seconds - 180) < 0.01 && sum.topArtists.first?.name == "Above & Beyond", "30-day summary counts plays and seconds; compound artist stays whole")
+    try? FileManager.default.removeItem(atPath: dir)
+}
 // Album quality tiers (AlbumQualityTests.cs essentials)
 do {
     func t(_ codec: String, _ bits: Int, _ rate: Int) -> Track { let x = Track(); x.codec = codec; x.bits = bits; x.sampleRate = rate; x.path = "/a." + codec; return x }

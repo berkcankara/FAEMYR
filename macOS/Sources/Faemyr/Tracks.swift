@@ -28,11 +28,16 @@ struct TrackTable: View {
                                     duration: p.showDurations, narrow: geo.size.width < 700, waveformWidth: (geo.size.width * 0.17).clamped(85, p.waveformMaximum), artistWidth: p.artistColumnWidth)
             let rowHeight = max(p.rowHeight, 25 * p.fontScale / 100 + 10) + (hero ? 6 : 0)
             let rows = model.trackRows
+            let heroHeight = HeroHeader.height(theme)
             ZStack {
-                if hero { GlassBackdrop() }
+                if !hero { EmptyView() }
                 ScrollViewReader { proxy in
                     ScrollView {
+                        // Album and playlist pages scroll as one page inside the frame (AlbumPageScroll.cs): the
+                        // header leaves first, then the list continues in the same scroll; the column header
+                        // stays at the top once the header is gone. Rows stay lazy.
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                            if hero { HeroHeader().id(HeroHeader.anchor) }
                             Section(header: TrackHeader(cols: cols)) {
                                 ForEach(Array(rows.enumerated()), id: \.offset) { i, t in
                                     if model.discGrouped && (i == 0 || rows[i - 1].albumDisc != t.albumDisc) {
@@ -43,12 +48,18 @@ struct TrackTable: View {
                                     }
                                     TrackRow(track: t, index: i, cols: cols, height: rowHeight, alternate: p.alternatingRows && i % 2 == 1, selected: model.selectedPaths.contains(t.path))
                                         .id(t.path)
+                                        .onAppear { TrackRow.realized += 1 }
                                         .onTapGesture(count: 2) { Task { await model.startFromView(t) } }
                                         .simultaneousGesture(TapGesture().onEnded { select(t, rows) })
                                         .contextMenu { TrackMenu(track: t) }
                                 }
                             }
                         }
+                        // The list's glass starts where the list does, under the header.
+                        .background(alignment: .top) {
+                            if hero { VStack(spacing: 0) { Color.clear.frame(height: heroHeight); GlassBackdrop() } }
+                        }
+                        .background(PageScrollKeeper(key: model.pageScrollKey))
                         .id(model.revision)
                     }
                     .onChange(of: model.scrollTarget) { if let t = model.scrollTarget { proxy.scrollTo(t, anchor: .center); model.scrollTarget = nil } }
@@ -108,6 +119,8 @@ struct TrackHeader: View {
 }
 
 struct TrackRow: View {
+    /// Rows SwiftUI has built so far (tests: long lists must stay lazy).
+    nonisolated(unsafe) static var realized = 0
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
     let track: Track
@@ -298,6 +311,8 @@ struct TrackMenu: View {
 struct HeroHeader: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
+    static let anchor = "\u{1f}hero"
+    static func height(_ theme: Theme) -> CGFloat { theme.ui.coverMaximum + 52 }
     var body: some View {
         GeometryReader { geo in
             let ui = theme.ui
@@ -320,7 +335,7 @@ struct HeroHeader: View {
             .padding(26)
             .frame(width: width, height: geo.size.height, alignment: .bottomLeading)
         }
-        .frame(height: theme.ui.coverMaximum + 52)
+        .frame(height: Self.height(theme))
     }
 
     var album: [Track] { model.library.filter { $0.albumKey == model.albumKey } }
@@ -421,6 +436,8 @@ struct HeroIconButton: View {
 /// Glass pill with a 2 pt metal rim stroked at radius height/2 − 1, from the layout constant (never a
 /// measured height). Lossy or unknown formats keep the plain 1 pt glass outline.
 struct QualityPill: View {
+    /// Where the pill was last laid out, in window coordinates (snapshot checks only).
+    nonisolated(unsafe) static var lastFrame: CGRect?
     @Environment(\.theme) var theme
     let text: String
     let tier: QualityTier
@@ -439,6 +456,14 @@ struct QualityPill: View {
                     RoundedRectangle(cornerRadius: height / 2, style: .continuous)
                         .inset(by: 1)
                         .stroke(LinearGradient(stops: stops, startPoint: .topLeading, endPoint: UnitPoint(x: 1, y: 0.6)), lineWidth: 2)
+                }
+            }
+            .background {
+                if Snapshot.running {
+                    GeometryReader { g in
+                        let f = g.frame(in: .global)
+                        Color.clear.onAppear { Self.lastFrame = f }.onChange(of: f) { Self.lastFrame = f }.onDisappear { Self.lastFrame = nil }
+                    }
                 }
             }
     }
@@ -525,5 +550,78 @@ struct M3uExportButton: View {
                           (tr("Tam yollarla (yalnızca bu bilgisayarda)…"), false, { model.exportM3u(relative: false) })], height: height)
         }
         .background(AnchorView(anchor: anchor))
+    }
+}
+
+/// Remembers the album or playlist page's scroll position (AlbumPageScroll.cs heroScrollKey): reopening the
+/// same page returns to where it was; another album or playlist opens at the top with its header in view.
+/// Reads and sets the enclosing NSScrollView directly, so the position is exact to the pixel.
+struct PageScrollKeeper: NSViewRepresentable {
+    @Environment(AppModel.self) var model
+    let key: String
+    func makeNSView(context: Context) -> KeeperView { let v = KeeperView(); v.current = { [weak model] in model?.pageScrollKey ?? "" }; return v }
+    func updateNSView(_ v: KeeperView, context: Context) { v.setKey(key) }
+
+    final class KeeperView: NSView {
+        /// The last album or playlist page and its offset; nil key = not a page that is remembered.
+        nonisolated(unsafe) static var saved: (key: String, y: CGFloat)?
+        private var key = ""
+        private var restoring = false
+        /// The page on screen now: positions are recorded only for it, so a list being torn down or
+        /// rebuilt after navigating away cannot overwrite the remembered offset.
+        var current: () -> String = { "" }
+        private weak var observed: NSClipView?
+        private var observer: NSObjectProtocol?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attach()
+            if window != nil { apply() }
+        }
+        deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+        func setKey(_ k: String) {
+            guard k != key else { return }
+            key = k
+            if window != nil { apply() }
+        }
+        var clip: NSClipView? { enclosingScrollView?.contentView }
+        /// Distance scrolled from the top of the content, flipped document or not.
+        static func top(_ clip: NSClipView) -> CGFloat {
+            guard let doc = clip.documentView else { return 0 }
+            return doc.isFlipped ? clip.bounds.minY : doc.frame.height - clip.bounds.maxY
+        }
+        static func setTop(_ clip: NSClipView, _ top: CGFloat) {
+            guard let doc = clip.documentView else { return }
+            let t = min(max(0, top), max(0, doc.frame.height - clip.bounds.height))
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: doc.isFlipped ? t : doc.frame.height - clip.bounds.height - t))
+        }
+        private func attach() {
+            guard let clip, clip !== observed else { return }
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observed = clip; clip.postsBoundsChangedNotifications = true
+            observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.record() }
+            }
+        }
+        private func record() {
+            guard !restoring, !key.isEmpty, window != nil, key == current(), let clip else { return }
+            Self.saved = (key, Self.top(clip))
+        }
+        /// The same page again: back to its offset. Any other remembered page: the top.
+        private func apply() {
+            attach()
+            guard !key.isEmpty else { return }
+            let target = Self.saved?.key == key ? Self.saved!.y : 0
+            if Self.saved?.key != key { Self.saved = (key, 0) }
+            restoring = true
+            // Lazy content grows to its full height over a layout pass or two.
+            for delay in [0.0, 0.05, 0.2] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.key.isEmpty == false, let clip = self.clip else { return }
+                    Self.setTop(clip, target)
+                    self.enclosingScrollView?.reflectScrolledClipView(clip)
+                    if delay == 0.2 { self.restoring = false; self.record() }
+                }
+            }
+        }
     }
 }

@@ -426,6 +426,8 @@ final class AppModel {
     }
 
     var isHero: Bool { view == "album" || view == "playlist" }
+    /// Album and playlist pages remember their scroll position; other track lists are not keyed ("").
+    var pageScrollKey: String { view == "album" ? "album\u{1f}" + albumKey : view == "playlist" ? "playlist\u{1f}" + playlistId : "" }
     var isCollection: Bool { ["albums", "artists", "artist", "playlists"].contains(view) || (view == "browse" && !browseShowsTracks) || (view == "favorites" && favoritesTab == "albums") }
 
     func albumCards(_ tracks: [Track]) -> [AlbumCard] {

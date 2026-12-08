@@ -100,7 +100,7 @@ struct MainContent: View {
         let hero = model.isHero
         let lead = p.contentPadding, trail = p.contentPadding - 4, bottom = max(10, p.contentPadding - 12)
         VStack(alignment: .leading, spacing: 0) {
-            if hero { HeroHeader() }
+            if hero { EmptyView() }
             else if model.view == "artist" { EmptyView() }
             else { PageHeader().padding(.top, p.contentPadding - 2).padding(.leading, lead).padding(.trailing, trail) }
             Group {
@@ -113,7 +113,8 @@ struct MainContent: View {
             ZStack {
                 content
                 if model.library.isEmpty && model.libraryReady && !["playlists", "playlist", "favorites"].contains(model.view) { LibraryEmptyState() }
-                else if model.showCollectionEmpty { CollectionEmpty() }
+                // An empty playlist's message covers only the list part of the frame, under the header.
+                else if model.showCollectionEmpty { CollectionEmpty().padding(.top, hero ? HeroHeader.height(theme) + 8 : 0) }
             }
             .padding(hero ? EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8) : model.view == "artist" ? EdgeInsets() : model.isCollection ? EdgeInsets(top: 0, leading: lead, bottom: bottom, trailing: trail) : EdgeInsets())
             if model.scanning && !model.status.isEmpty {

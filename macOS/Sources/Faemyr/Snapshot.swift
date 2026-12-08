@@ -26,6 +26,7 @@ import FaemyrCore
             print(missing.isEmpty ? "settings controls: all \(SettingsCatalog.entries.count) rows have a control" : "settings controls missing: " + missing.joined(separator: ", "))
             exit(missing.isEmpty ? 0 : 1)
         }
+        if view == "verify-album" { Task { @MainActor in await AlbumPageCheck.run(model, size: size) }; app.run(); return true }
         Task { @MainActor in
             for _ in 0..<300 where !model.libraryReady || model.scanning { try? await Task.sleep(nanoseconds: 100_000_000) }
             if args.contains("--play"), let first = AlbumDiscs.order(model.library.filter { $0.albumKey == (model.library.first?.albumKey ?? "") }).first {

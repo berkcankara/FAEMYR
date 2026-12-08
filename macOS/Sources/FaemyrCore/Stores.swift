@@ -393,3 +393,55 @@ public enum TrackQuery {
         }
     }
 }
+
+// MARK: - Sleep timer (SleepTimer.cs)
+
+public enum SleepTimerMode { case off, minutes, endOfTrack, endOfAlbum, endOfQueue }
+/// When to stop and how loud to play until then. Pure state, testable without a device.
+public final class SleepTimer {
+    public static let fadeSeconds = 8.0
+    public static let minuteChoices = [15, 30, 45, 60, 90]
+    public private(set) var mode: SleepTimerMode = .off
+    public private(set) var minutes = 0
+    public private(set) var deadline = Date.distantFuture
+    public var active: Bool { mode != .off }
+    public init() {}
+    public func set(_ mode: SleepTimerMode, minutes: Int = 0, now: Date = Date()) {
+        self.mode = mode; self.minutes = mode == .minutes ? max(1, minutes) : 0
+        deadline = mode == .minutes ? now.addingTimeInterval(Double(self.minutes) * 60) : .distantFuture
+    }
+    public func cancel() { set(.off) }
+    /// Seconds of sound before the stop; nil while the stop is not in sight yet.
+    public func remaining(now: Date, trackRemaining: Double, lastOfAlbum: Bool, lastOfQueue: Bool) -> Double? {
+        switch mode {
+        case .minutes: return max(0, deadline.timeIntervalSince(now))
+        case .endOfTrack: return max(0, trackRemaining)
+        case .endOfAlbum where lastOfAlbum || lastOfQueue: return max(0, trackRemaining)
+        case .endOfQueue where lastOfQueue: return max(0, trackRemaining)
+        default: return nil
+        }
+    }
+    /// Unity until the last fadeSeconds, then a squared ramp down to silence.
+    public static func gain(_ remaining: Double?) -> Double {
+        guard let r = remaining, r < fadeSeconds else { return 1 }
+        let x = (r / fadeSeconds).clamped(0, 1); return x * x
+    }
+}
+
+/// playback-settings.json (PlaybackPreferences): gapless on, crossfade off by default.
+public struct PlaybackPreferences: Codable {
+    public static let crossfadeChoices = [0, 2, 4, 6, 8, 12]
+    public var gapless = true
+    public var crossfadeSeconds = 0
+    enum CodingKeys: String, CodingKey { case gapless = "Gapless", crossfadeSeconds = "CrossfadeSeconds" }
+    public init() {}
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        gapless = (try? c.decodeIfPresent(Bool.self, forKey: .gapless)) ?? true
+        let v = (try? c.decodeIfPresent(Int.self, forKey: .crossfadeSeconds)) ?? 0
+        crossfadeSeconds = Self.crossfadeChoices.min { abs($0 - v) < abs($1 - v) } ?? 0
+    }
+    public static var path: String { Paths.file("playback-settings.json") }
+    public static func load() -> PlaybackPreferences { PlayerJson.read(PlaybackPreferences.self, path) ?? PlaybackPreferences() }
+    public func save() { try? PlayerJson.write(Self.path, self, pretty: true) }
+}

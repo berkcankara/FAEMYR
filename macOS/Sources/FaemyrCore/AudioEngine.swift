@@ -77,8 +77,8 @@ public final class EqualizerProcessor: @unchecked Sendable {
             if pendingGeneration != seenGeneration {
                 seenGeneration = pendingGeneration
                 let next = pending, count = abl.count >= 2 ? abl.count : Int(abl.first?.mNumberChannels ?? 2)
-                if let next, next.profile.changesSamples {
-                    let replacement = EqualizerChain(next, channels: count, from: chain?.state)
+                if let next, next.profile.changesSamples(channels: count) {
+                    let replacement = EqualizerChain(next, channels: count, from: chain?.state, crossfeedFrom: chain?.crossfeedState)
                     if chain != nil { fading = chain; fadeTotal = max(1, next.sampleRate / 50); fadeLeft = fadeTotal }
                     chain = replacement; design = next; channels = count
                 } else { chain = nil; fading = nil; design = nil }
@@ -87,20 +87,39 @@ public final class EqualizerProcessor: @unchecked Sendable {
         }
         guard let chain, frames > 0 else { return }
         let planar = abl.count >= 2
-        for frame in 0..<frames {
-            let mix = fading != nil ? 1 - Double(fadeLeft) / Double(fadeTotal) : 0
-            for ch in 0..<channels {
-                let ptr: UnsafeMutablePointer<Float>?, index: Int
-                if planar { guard ch < abl.count else { continue }; ptr = abl[ch].mData?.assumingMemoryBound(to: Float.self); index = frame }
-                else { ptr = abl[0].mData?.assumingMemoryBound(to: Float.self); index = frame * channels + ch }
-                guard let ptr else { continue }
-                var x = Double(ptr[index]); if !x.isFinite { x = 0 }
-                var y = chain.process(x, ch)
-                if let f = fading { let old = f.process(x, ch); y = old + (y - old) * mix }
-                if y > 1 { y = 1; clippedSamples &+= 1 } else if y < -1 { y = -1; clippedSamples &+= 1 }
-                ptr[index] = Float(y)
+        @inline(__always) func pointer(_ ch: Int) -> UnsafeMutablePointer<Float>? { (planar ? abl[ch] : abl[0]).mData?.assumingMemoryBound(to: Float.self) }
+        @inline(__always) func clip(_ y: Double) -> Float {
+            if y > 1 { clippedSamples &+= 1; return 1 }
+            if y < -1 { clippedSamples &+= 1; return -1 }
+            return Float(y)
+        }
+        if channels == 2, let lp = pointer(0), let rp = planar ? pointer(1) : pointer(0) {
+            // Stereo: equalizer per channel, then crossfeed across the pair.
+            for frame in 0..<frames {
+                let li = planar ? frame : frame * 2, ri = planar ? frame : frame * 2 + 1
+                var xl = Double(lp[li]), xr = Double(rp[ri]); if !xl.isFinite { xl = 0 }; if !xr.isFinite { xr = 0 }
+                var yl = xl, yr = xr; chain.processStereo(&yl, &yr)
+                if let f = fading {
+                    let mix = 1 - Double(fadeLeft) / Double(fadeTotal)
+                    var ol = xl, or = xr; f.processStereo(&ol, &or)
+                    yl = ol + (yl - ol) * mix; yr = or + (yr - or) * mix
+                    fadeLeft -= 1; if fadeLeft <= 0 { fading = nil }
+                }
+                lp[li] = clip(yl); rp[ri] = clip(yr)
             }
-            if fading != nil { fadeLeft -= 1; if fadeLeft <= 0 { fading = nil } }
+        } else {
+            for frame in 0..<frames {
+                let mix = fading != nil ? 1 - Double(fadeLeft) / Double(fadeTotal) : 0
+                for ch in 0..<channels {
+                    guard let ptr = pointer(planar ? min(ch, abl.count - 1) : 0) else { continue }
+                    let index = planar ? frame : frame * channels + ch
+                    var x = Double(ptr[index]); if !x.isFinite { x = 0 }
+                    var y = chain.process(x, ch)
+                    if let f = fading { let old = f.process(x, ch); y = old + (y - old) * mix }
+                    ptr[index] = clip(y)
+                }
+                if fading != nil { fadeLeft -= 1; if fadeLeft <= 0 { fading = nil } }
+            }
         }
         chain.flush(); fading?.flush()
     }
@@ -130,8 +149,16 @@ public final class AudioEngine: @unchecked Sendable {
     public var muted = false { didSet { applyVolume() } }
 
     private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
-    private let gainUnit = AVAudioUnitEQ(numberOfBands: 0)
+    private var player = AVAudioPlayerNode()
+    private var gainUnit = AVAudioUnitEQ(numberOfBands: 0)
+    // Second player/gain pair for album crossfades (PlaybackStreaming.cs): the incoming track plays on it while
+    // the outgoing node fades out; then the pairs swap roles.
+    private var sparePlayer = AVAudioPlayerNode()
+    private var spareGain = AVAudioUnitEQ(numberOfBands: 0)
+    private var outgoing: AVAudioPlayerNode?
+    private var fadeIn: Float = 1
+    private var fadeTimer: DispatchSourceTimer?
+    public private(set) var crossfades = 0
     private var connectedFormat: AVAudioFormat?
     private var segments: [Segment] = []
     private var generation = 0
@@ -146,13 +173,15 @@ public final class AudioEngine: @unchecked Sendable {
     private var deviceUID: String?
     public private(set) var lastFailurePosition: Double = 0
     let equalizer = EqualizerProcessor()
+    /// Extra signal-path line while an album crossfade is configured (set by the crossfade step).
+    var crossfadeSignal = ""
     /// The profile the user chose; applied live to the running output.
     public private(set) var equalizerProfile = EqualizerProfile.off
     public private(set) var equalizerDesign: EqualizerDesign?
     private var lastSignal: (Track, AVAudioFile, GainDecision)?
 
     public init() {
-        engine.attach(player); engine.attach(gainUnit)
+        engine.attach(player); engine.attach(gainUnit); engine.attach(sparePlayer); engine.attach(spareGain)
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in self?.configurationChanged() }
     }
 
@@ -212,6 +241,7 @@ public final class AudioEngine: @unchecked Sendable {
     public func toggle() { isPlaying ? pause() : resume() }
     public func pause() {
         guard isPlaying else { return }
+        finishCrossfade()
         pausedPosition = position; player.pause(); isPlaying = false; isPaused = true
     }
     public func resume() {
@@ -228,14 +258,66 @@ public final class AudioEngine: @unchecked Sendable {
         let wasPlaying = isPlaying
         let target = seconds.clamped(0, max(0, track.seconds - 0.01))
         let file = seg.file, gain = seg.gain
+        finishCrossfade()
         generation += 1; player.stop(); segments.removeAll(); nextTimeline = 0
         try? schedule(track, file: file, from: target, gain: gain)
         pausedPosition = target
         if wasPlaying { player.play() }
     }
 
+    // MARK: Crossfade
+
+    /// Equal-gain curve: fade-in sin², fade-out 1 − sin²; the two always add up to one, so the mix never clips.
+    public static func crossfadeIn(_ t: Double) -> Double { let s = sin(t.clamped(0, 1) * Double.pi / 2); return s * s }
+    /// Only between different albums, and only when both tracks are long enough (Crossfade.Applies).
+    public static func crossfadeApplies(_ outgoing: Track, _ incoming: Track, seconds: Int) -> Bool {
+        seconds > 0 && outgoing.albumKey != incoming.albumKey && outgoing.seconds >= Double(2 * seconds + 1) && incoming.seconds >= Double(2 * seconds + 1)
+    }
+    /// Starts `next` on the spare node and fades the current track out over `seconds`. The next track becomes
+    /// current at once (positions follow the incoming track). Refused when formats differ: the device rate is
+    /// matched to the source, so such a change starts a new stream as before.
+    public func crossfade(to next: Track, seconds: Int) -> Bool {
+        guard isPlaying, outgoing == nil, let current = segments.first, segments.count == 1, !next.isDsd,
+              let url = try? playableURL(next, decodeIfNeeded: false), let file = try? AVAudioFile(forReading: url) else { return false }
+        let a = file.processingFormat, b = current.file.processingFormat
+        guard a.sampleRate == b.sampleRate, a.channelCount == b.channelCount else { return false }
+        let gain = ReplayGain.decide(next, preferences)
+        generation += 1                         // the outgoing node's completion no longer advances anything
+        let old = player
+        swap(&player, &sparePlayer); swap(&gainUnit, &spareGain)
+        outgoing = old; fadeIn = 0
+        segments.removeAll(); nextTimeline = 0
+        do { try schedule(next, file: file, from: 0, gain: gain) } catch { swap(&player, &sparePlayer); swap(&gainUnit, &spareGain); outgoing = nil; fadeIn = 1; return false }
+        currentTrack = next
+        applyVolume(); player.play()
+        crossfades += 1
+        let start = DispatchTime.now(), total = Double(seconds)
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let t = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e9 / total
+            if t >= 1 { self.finishCrossfade() } else { self.fadeIn = Float(Self.crossfadeIn(t)); self.applyVolume() }
+        }
+        fadeTimer = timer; timer.resume()
+        updateSignal(next, file: file, gain: gain)
+        return true
+    }
+    public var crossfading: Bool { outgoing != nil }
+    /// The signal path names the crossfade length while it is configured (Windows wording).
+    public func setCrossfade(seconds: Int) {
+        crossfadeSignal = seconds > 0 ? "\nCrossfade \(seconds) sn · otomatik geçişte iki parça karışır, bu sürede bit-perfect değil · aynı albümde boşluksuz" : ""
+        if let (t, f, g) = lastSignal { updateSignal(t, file: f, gain: g) }
+    }
+    private func finishCrossfade() {
+        fadeTimer?.cancel(); fadeTimer = nil
+        if let o = outgoing { o.stop(); outgoing = nil }
+        if fadeIn != 1 { fadeIn = 1; applyVolume() }
+    }
+
     private func stopPlayer(keepTrack: Bool) {
         generation += 1
+        finishCrossfade()
         player.stop(); segments.removeAll(); isPlaying = false; isPaused = false; nextTimeline = 0
         if !keepTrack { currentTrack = nil }
         scope.reset()
@@ -275,8 +357,12 @@ public final class AudioEngine: @unchecked Sendable {
         }
     }
 
+    /// Stream gain for fades (sleep timer); the user's volume and its saved value are never changed by it.
+    public var streamGain: Float = 1 { didSet { applyVolume() } }
     private func applyVolume() {
-        player.volume = muted ? 0 : volume
+        let base = muted ? 0 : volume * max(0, min(1, streamGain))
+        player.volume = base * fadeIn
+        outgoing?.volume = base * (1 - fadeIn)
         let m = segments.first?.gain.multiplier ?? 1
         gainUnit.globalGain = Float(20 * log10(max(1e-6, m)))
         gainUnit.bypass = abs(m - 1) < 1e-12
@@ -312,9 +398,12 @@ public final class AudioEngine: @unchecked Sendable {
                 AudioDevices.setNominalRate(device, wantRate)
             }
             if preferences.exclusive && preferences.hogMode && hogged != device { if AudioDevices.setHog(device, true) { hogged = device } }
-            engine.disconnectNodeOutput(player); engine.disconnectNodeOutput(gainUnit)
+            finishCrossfade()
+            for n in [player, gainUnit, sparePlayer, spareGain] as [AVAudioNode] { engine.disconnectNodeOutput(n) }
             engine.connect(player, to: gainUnit, format: format)
             engine.connect(gainUnit, to: engine.mainMixerNode, format: format)
+            engine.connect(sparePlayer, to: spareGain, format: format)
+            engine.connect(spareGain, to: engine.mainMixerNode, format: format)
             let outFormat = engine.outputNode.outputFormat(forBus: 0)
             engine.connect(engine.mainMixerNode, to: engine.outputNode, format: outFormat.sampleRate > 0 ? outFormat : nil)
             connectedFormat = format
@@ -371,7 +460,7 @@ public final class AudioEngine: @unchecked Sendable {
         if let (t, f, g) = lastSignal { updateSignal(t, file: f, gain: g) }
     }
     private func publishEqualizer() {
-        let design = equalizerProfile.changesSamples ? EqualizerDesign.create(equalizerProfile, Int(outputRate)) : nil
+        let design = equalizerProfile.changesSamples(channels: 2) ? EqualizerDesign.create(equalizerProfile, Int(outputRate)) : nil
         equalizerDesign = design; equalizer.publish(design)
     }
 
@@ -397,8 +486,12 @@ public final class AudioEngine: @unchecked Sendable {
         if !t.wavPackMode.isEmpty { text += "\nWavPack: " + t.wavPackMode }
         if let d = equalizerDesign {
             let pre = String(format: "%+.1f", locale: Locale(identifier: "en_US_POSIX"), d.effectivePreampDb).replacingOccurrences(of: "+0.0", with: "0.0").replacingOccurrences(of: "-0.0", with: "0.0")
-            text += "\nEkolayzır açık · \(d.filters.count) bant · ön kazanç \(pre) dB · bit-perfect değil"
+            if d.profile.equalizerChanges || d.crossfeed == nil { text += "\nEkolayzır açık · \(d.filters.count) bant · ön kazanç \(pre) dB · bit-perfect değil" }
+            if let c = d.crossfeed {
+                text += "\nKulaklık crossfeed'i · \(c.level.name) · \(Int(c.cutHz)) Hz / " + String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), c.feedDb) + " dB · bit-perfect değil"
+            }
         }
+        if crossfadeSignal.count > 0 { text += crossfadeSignal }
         lastSignal = (t, file, gain)
         signal = text
     }

@@ -41,14 +41,70 @@ public struct EqualizerBand: Codable, Equatable {
     public var shapes: Bool { enabled && (type == .lowPass || type == .highPass || abs(gainDb) > 1e-9) }
 }
 
-/// Immutable settings snapshot shared with the audio thread.
+public enum CrossfeedLevel: Int, CaseIterable, Codable {
+    case off, light, chuMoy, janMeier
+    static let names = ["Off", "Light", "ChuMoy", "JanMeier"]
+    public var name: String { ["Kapalı", "Hafif", "Chu Moy", "Jan Meier"][rawValue] }
+    public var choice: String { [tr("Kapalı · özgün örnekler"), tr("Hafif · 700 Hz, 4,5 dB"), tr("Chu Moy · 700 Hz, 6 dB"), tr("Jan Meier · 650 Hz, 9,5 dB")][rawValue] }
+    public init(from d: Decoder) throws {
+        let c = try d.singleValueContainer()
+        if let s = try? c.decode(String.self), let i = Self.names.firstIndex(of: s) { self = CrossfeedLevel(rawValue: i)! }
+        else if let i = try? c.decode(Int.self), let v = CrossfeedLevel(rawValue: i) { self = v } else { self = .off }
+    }
+    public func encode(to e: Encoder) throws { var c = e.singleValueContainer(); try c.encode(Self.names[rawValue]) }
+}
+
+/// Immutable settings snapshot shared with the audio thread. Crossfeed works independently of the equalizer.
 public struct EqualizerProfile: Equatable {
     public var enabled: Bool
     public var preampDb: Double
     public var bands: [EqualizerBand]
+    public var crossfeed: CrossfeedLevel = .off
     public static let off = EqualizerProfile(enabled: false, preampDb: 0, bands: [])
-    public init(enabled: Bool, preampDb: Double, bands: [EqualizerBand]) { self.enabled = enabled; self.preampDb = preampDb; self.bands = bands }
-    public var changesSamples: Bool { enabled && (preampDb < -1e-9 || bands.contains { $0.shapes }) }
+    public init(enabled: Bool, preampDb: Double, bands: [EqualizerBand], crossfeed: CrossfeedLevel = .off) { self.enabled = enabled; self.preampDb = preampDb; self.bands = bands; self.crossfeed = crossfeed }
+    public var equalizerChanges: Bool { enabled && (preampDb < -1e-9 || bands.contains { $0.shapes }) }
+    public var changesSamples: Bool { equalizerChanges || crossfeed != .off }
+    /// Crossfeed mixes a left and a right channel, so only stereo is processed.
+    public func changesSamples(channels: Int) -> Bool { equalizerChanges || (crossfeed != .off && channels == 2) }
+}
+
+/// bs2b-style headphone crossfeed (CrossfeedDesign): each ear gets a low-passed copy of the other channel, the
+/// direct path a matching high shelf; the gain is lowered so no frequency is boosted.
+public struct CrossfeedDesign {
+    public let level: CrossfeedLevel
+    public let cutHz, feedDb, lowA0, lowB1, highA0, highA1, highB1, gain: Double
+    public static func settings(_ level: CrossfeedLevel) -> (cut: Double, feed: Double) {
+        switch level { case .light: return (700, 4.5); case .chuMoy: return (700, 6); case .janMeier: return (650, 9.5); case .off: return (0, 0) }
+    }
+    public static func create(_ level: CrossfeedLevel, _ sampleRate: Int) -> CrossfeedDesign? {
+        guard level != .off, sampleRate > 0 else { return nil }
+        let (cut, feed) = settings(level), rate = Double(sampleRate)
+        let lowDb = feed * -5 / 6 - 3, highDb = feed / 6 - 3, lowGain = pow(10, lowDb / 20), highGain = 1 - pow(10, highDb / 20)
+        let highCut = min(cut * pow(2, (lowDb - 20 * log10(highGain)) / 12), rate * 0.45)
+        let xl = exp(-2 * Double.pi * cut / rate), xh = exp(-2 * Double.pi * highCut / rate)
+        let lowA0 = lowGain * (1 - xl), highA0 = 1 - highGain * (1 - xh), highA1 = -xh
+        var gain = 1 / (1 - highGain + lowGain)
+        // The DC normalisation can leave a small boost where both paths add in phase; remove it.
+        var peak = 0.0
+        for i in 0..<512 {
+            let f = 10 * pow(rate * 0.4995 / 10, Double(i) / 511), w = -2 * Double.pi * f / rate
+            let zr = cos(w), zi = sin(w)
+            func mag(_ nr: Double, _ ni: Double, _ dr: Double, _ di: Double) -> Double { sqrt((nr * nr + ni * ni) / (dr * dr + di * di)) }
+            let high = mag(highA0 + highA1 * zr, highA1 * zi, 1 - xh * zr, -xh * zi)
+            let low = mag(lowA0, 0, 1 - xl * zr, -xl * zi)
+            peak = max(peak, high + low)
+        }
+        if peak * gain > 1 { gain = 1 / peak }
+        return CrossfeedDesign(level: level, cutHz: cut, feedDb: feed, lowA0: lowA0, lowB1: xl, highA0: highA0, highA1: highA1, highB1: xh, gain: gain)
+    }
+    /// Left and right in place; state holds low[2], high[2] and the last input[2].
+    @inline(__always) public func process(_ left: inout Double, _ right: inout Double, _ s: inout [Double]) {
+        let l = left, r = right
+        s[0] = lowA0 * l + lowB1 * s[0]; s[1] = lowA0 * r + lowB1 * s[1]
+        s[2] = highA0 * l + highA1 * s[4] + highB1 * s[2]; s[3] = highA0 * r + highA1 * s[5] + highB1 * s[3]
+        s[4] = l; s[5] = r
+        left = (s[2] + s[1]) * gain; right = (s[3] + s[0]) * gain
+    }
 }
 
 /// RBJ Audio EQ Cookbook biquad, normalized so a0 = 1.
@@ -90,8 +146,10 @@ public final class EqualizerDesign {
     public let peakBoostDb: Double
     public let effectivePreampDb: Double
     public let gain: Double
+    public let crossfeed: CrossfeedDesign?
     init(_ profile: EqualizerProfile, _ sampleRate: Int, _ filters: [Biquad], _ peak: Double, _ preamp: Double) {
         self.profile = profile; self.sampleRate = sampleRate; self.filters = filters; peakBoostDb = peak; effectivePreampDb = preamp; gain = pow(10, preamp / 20)
+        crossfeed = CrossfeedDesign.create(profile.crossfeed, sampleRate)
     }
     public static func create(_ profile: EqualizerProfile, _ sampleRate: Int) -> EqualizerDesign {
         guard profile.enabled else { return EqualizerDesign(profile, sampleRate, [], 0, 0) }
@@ -119,12 +177,21 @@ public final class EqualizerChain {
     let filters: [Biquad]
     let gain: Double
     let channels: Int
+    let crossfeed: CrossfeedDesign?
     public private(set) var state: [Double]
-    public init(_ design: EqualizerDesign, channels: Int, from: [Double]?) {
+    public var crossfeedState = [Double](repeating: 0, count: 6)
+    public init(_ design: EqualizerDesign, channels: Int, from: [Double]?, crossfeedFrom: [Double]? = nil) {
         filters = design.filters; gain = design.gain; self.channels = channels
+        crossfeed = channels == 2 ? design.crossfeed : nil
         state = [Double](repeating: 0, count: max(1, filters.count * channels * 2))
         // Same filter count: continue from the previous state so edits do not restart the filters.
         if let from, from.count == state.count { state = from }
+        if let crossfeedFrom, crossfeedFrom.count == 6 { crossfeedState = crossfeedFrom }
+    }
+    /// One stereo frame in place: the equalizer per channel, then crossfeed.
+    @inline(__always) public func processStereo(_ l: inout Double, _ r: inout Double) {
+        l = process(l, 0); r = process(r, 1)
+        if let crossfeed { crossfeed.process(&l, &r, &crossfeedState) }
     }
     @inline(__always) public func process(_ input: Double, _ channel: Int) -> Double {
         var x = input * gain
@@ -136,7 +203,10 @@ public final class EqualizerChain {
         return x
     }
     /// Keep decaying tails out of the denormal range.
-    public func flush() { for i in state.indices where abs(state[i]) < 1e-30 { state[i] = 0 } }
+    public func flush() {
+        for i in state.indices where abs(state[i]) < 1e-30 { state[i] = 0 }
+        for i in crossfeedState.indices where abs(crossfeedState[i]) < 1e-30 { crossfeedState[i] = 0 }
+    }
 }
 
 public struct EqualizerPreset: Codable, Equatable {
@@ -162,8 +232,9 @@ public struct EqualizerPreferences: Codable, Equatable {
     public var bands: [EqualizerBand] = []
     public var presetName = ""
     public var presets: [EqualizerPreset] = []
+    public var crossfeed: CrossfeedLevel = .off
     public init() {}
-    enum CodingKeys: String, CodingKey { case enabled = "Enabled", preampDb = "PreampDb", bands = "Bands", presetName = "PresetName", presets = "Presets" }
+    enum CodingKeys: String, CodingKey { case enabled = "Enabled", preampDb = "PreampDb", bands = "Bands", presetName = "PresetName", presets = "Presets", crossfeed = "Crossfeed" }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? false
@@ -171,8 +242,9 @@ public struct EqualizerPreferences: Codable, Equatable {
         bands = ((try? c.decodeIfPresent([Lenient<EqualizerBand>].self, forKey: .bands)) ?? []).compactMap(\.value)
         presetName = (try? c.decodeIfPresent(String.self, forKey: .presetName)) ?? ""
         presets = (try? c.decodeIfPresent([EqualizerPreset].self, forKey: .presets)) ?? []
+        crossfeed = (try? c.decodeIfPresent(CrossfeedLevel.self, forKey: .crossfeed)) ?? .off
     }
-    public var profile: EqualizerProfile { EqualizerProfile(enabled: enabled, preampDb: preampDb, bands: bands) }
+    public var profile: EqualizerProfile { EqualizerProfile(enabled: enabled, preampDb: preampDb, bands: bands, crossfeed: crossfeed) }
     static func preamp(_ v: Double) -> Double { v.isFinite ? v.clamped(minPreamp, 0) : 0 }
     static func clean(_ b: [EqualizerBand]) -> [EqualizerBand] { Array(b.filter(\.valid).prefix(maxBands)) }
     public mutating func normalize() {

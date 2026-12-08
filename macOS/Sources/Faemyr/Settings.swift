@@ -6,13 +6,13 @@ import FaemyrCore
     static let shared = SettingsController()
     var window: NSWindow?
     weak var model: AppModel?
-    var snapshot: (String, AppearancePreferences, InterfacePreferences, PanelPreferences, AudioPreferences, LyricsPreferences, ArtistPhotoPreferences, VisualizerMode, PlayerPreferences, EqualizerPreferences)?
+    var snapshot: (String, AppearancePreferences, InterfacePreferences, PanelPreferences, AudioPreferences, LyricsPreferences, ArtistPhotoPreferences, VisualizerMode, PlayerPreferences, EqualizerPreferences, PlaybackPreferences)?
     var committed = false
 
     func open(_ model: AppModel) {
         self.model = model
         if let w = window { w.makeKeyAndOrderFront(nil); return }
-        snapshot = (model.themeId, model.appearance, model.ui, model.panel, model.audioPrefs, model.lyricsPrefs, model.photoPrefs, model.visualizerMode, model.playerPrefs, model.equalizerPrefs)
+        snapshot = (model.themeId, model.appearance, model.ui, model.panel, model.audioPrefs, model.lyricsPrefs, model.photoPrefs, model.visualizerMode, model.playerPrefs, model.equalizerPrefs, model.playbackPrefs)
         committed = false
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 850), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.title = tr("Faemyr — Ayarlar"); w.titlebarAppearsTransparent = true; w.minSize = NSSize(width: 800, height: 650)
@@ -27,6 +27,7 @@ import FaemyrCore
             model.ui.validate(); model.ui.save(); model.appearance.save(); Themes.saveThemeId(model.themeId); model.panel.save(); model.audioPrefs.save()
             model.lyricsPrefs.save(); model.photoPrefs.save(); model.playerPrefs.save()
             try? model.equalizerPrefs.save(); model.applyEqualizerLive(model.equalizerPrefs.profile)
+            model.playbackPrefs.save()
             var v = VisualizerPreferences(); v.mode = model.visualizerMode; v.save()
             committed = true
         }
@@ -36,6 +37,7 @@ import FaemyrCore
         if !committed, let s = snapshot, let model {
             model.themeId = s.0; model.appearance = s.1; model.ui = s.2; model.panel = s.3; model.audioPrefs = s.4; model.lyricsPrefs = s.5; model.photoPrefs = s.6; model.visualizerMode = s.7; model.playerPrefs = s.8
             model.equalizerPrefs = s.9; model.applyEqualizerLive(s.9.profile)
+            model.playbackPrefs = s.10; model.audio.setCrossfade(seconds: s.10.crossfadeSeconds)
             model.applyAppearance()
         }
         model?.showSettings = false
@@ -418,6 +420,10 @@ struct AudioSettings: View {
             FSwitch(title: tr("Özel mod: aygıtın örnekleme hızını kaynağa eşle"), isOn: $model.audioPrefs.exclusive)
             FSwitch(title: tr("Hog Mode: aygıtı yalnızca Faemyr kullansın"), isOn: $model.audioPrefs.hogMode)
             Text(tr("Hog Mode açıkken diğer uygulamalar bu aygıttan ses çalamaz. Faemyr durduğunda aygıt serbest bırakılır.")).font(.system(size: 12)).foregroundStyle(model.theme.muted)
+            Text(tr("Crossfade")).font(.system(size: 13)).padding(.top, 8)
+            FPicker(items: PlaybackPreferences.crossfadeChoices, label: { $0 == 0 ? tr("Kapalı · özgün örnekler") : trf("{} saniye", $0) },
+                    selection: Binding(get: { model.playbackPrefs.crossfadeSeconds }, set: { model.playbackPrefs.crossfadeSeconds = $0; model.audio.setCrossfade(seconds: $0); if model.now != nil { model.signalRaw = model.audio.signal } })).frame(width: 260)
+            Text(tr("Parça kendiliğinden biterken sıradaki onunla karışarak başlar; karışma sırasında bit-perfect değildir.")).font(.system(size: 12)).foregroundStyle(model.theme.muted)
             SettingsGroup(title: "ReplayGain") {
                 FPicker(items: [GainMode.off, .track, .album], label: { [tr("Kapalı"), tr("Parça"), tr("Albüm")][$0.rawValue] }, selection: $model.audioPrefs.replayGain)
                 SettingSlider(title: tr("Ön kazanç"), value: $model.audioPrefs.preampDb, range: -12...12, step: 0.5, unit: " dB")
@@ -493,6 +499,9 @@ struct EqualizerSettings: View {
             FSwitch(title: tr("Ekolayzırı etkinleştir"), isOn: Binding(get: { model.equalizerPrefs.enabled }, set: { model.equalizerPrefs.enabled = $0; changed() }))
             note(tr("Ekolayzır ses örneklerini değiştirir; açıkken çıkış bit-perfect değildir. Kapalıyken ya da tüm bantlar düzken ses hiç işlenmez. Kırpılmayı önlemek için ön kazanç gerektiği kadar otomatik düşürülür; sıkıştırma veya limiter uygulanmaz. DSD/DoP çıkışında uygulanmaz."))
             note(tr("Değişiklikler ve ekolayzırı açıp kapatmak çalarken hemen duyulur; çalma yeniden başlamaz. Vazgeç önceki ayara döner."))
+            heading(tr("Kulaklık crossfeed'i"))
+            FPicker(items: CrossfeedLevel.allCases, label: { $0.choice }, selection: Binding(get: { model.equalizerPrefs.crossfeed }, set: { model.equalizerPrefs.crossfeed = $0; changed() })).frame(width: 300)
+            note(tr("Kulaklıkta stereo sesi hoparlör dinlemeye yaklaştırır: her kulağa diğer kanalın alçak frekansları az miktarda karıştırılır. Ekolayzırdan bağımsız açılır ve aynı aşamada, ondan sonra çalışır. Yalnızca stereo kaynaklarda uygulanır; açıkken çıkış bit-perfect değildir. Mono seviye korunur ve hiçbir frekans yükseltilmez. DSD/DoP çıkışında uygulanmaz."))
             heading(tr("Ön ayar"))
             HStack(spacing: 8) {
                 FPicker(items: [flat] + model.equalizerPrefs.presets.map(\.name), label: { $0 }, selection: Binding(get: { selectedPreset.isEmpty ? flat : selectedPreset }, set: { choosePreset($0) })).frame(width: 240)

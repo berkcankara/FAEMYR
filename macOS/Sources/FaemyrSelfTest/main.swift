@@ -28,6 +28,48 @@ check(ArtistCatalog.credits("AC/DC").map(\.profile) == ["AC/DC"], "AC/DC kept")
 check(ArtistCatalog.credits("Tiësto feat. Kirsty Hawkshaw").map(\.profile) == ["Tiësto"], "feature split")
 check(ArtistCatalog.credits("Above & Beyond & Zoë Johnston").map(\.profile) == ["Above & Beyond"], "compound artist")
 
+// Playback experience (PlaybackExperienceTests.cs essentials) — sample level, no audio device.
+do {
+    func tr(_ album: String, _ secs: Double) -> Track { let t = Track(); t.album = album; t.albumArtist = "A"; t.seconds = secs; t.path = "/" + album; return t }
+    check(!AudioEngine.crossfadeApplies(tr("X", 300), tr("X", 300), seconds: 6), "no crossfade inside one album")
+    check(AudioEngine.crossfadeApplies(tr("X", 300), tr("Y", 300), seconds: 6), "crossfade between albums")
+    check(!AudioEngine.crossfadeApplies(tr("X", 12), tr("Y", 300), seconds: 6) && !AudioEngine.crossfadeApplies(tr("X", 300), tr("Y", 12.9), seconds: 6), "short tracks are not faded")
+    check(!AudioEngine.crossfadeApplies(tr("X", 300), tr("Y", 300), seconds: 0), "crossfade off by default")
+    var sumOK = true
+    for i in 0...100 { let t = Double(i) / 100, a = AudioEngine.crossfadeIn(t); if abs(a + (1 - a) - 1) > 1e-12 || a < 0 || a > 1 { sumOK = false } }
+    check(sumOK && AudioEngine.crossfadeIn(0) == 0 && abs(AudioEngine.crossfadeIn(1) - 1) < 1e-12 && abs(AudioEngine.crossfadeIn(0.5) - 0.5) < 1e-12, "equal-gain sin² curve")
+    for rate in [44100, 96000, 192000] {
+        for level in [CrossfeedLevel.light, .chuMoy, .janMeier] {
+            let d = CrossfeedDesign.create(level, rate)!
+            // Steady-state DC with only the left channel: right/left is the stated feed level.
+            var st = [Double](repeating: 0, count: 6), l = 0.0, r = 0.0
+            for _ in 0..<(rate * 2) { l = 1; r = 0; d.process(&l, &r, &st) }
+            let feed = 20 * log10(l / r)
+            // Full-scale identical stereo never exceeds 1; a sweep of sines is never boosted.
+            var st2 = [Double](repeating: 0, count: 6), peak = 0.0
+            for i in 0..<(rate / 2) { var a = 1.0, b = 1.0; if i % 2 == 1 { a = -1; b = -1 }; d.process(&a, &b, &st2); peak = max(peak, abs(a), abs(b)) }
+            var boosted = false
+            for f in [50.0, 300, 700, 2000, 8000, 15000] {
+                var s3 = [Double](repeating: 0, count: 6), inE = 0.0, outE = 0.0
+                for i in 0..<(rate / 2) { let x = sin(2 * Double.pi * f * Double(i) / Double(rate)); var a = x, b = x; d.process(&a, &b, &s3); if i > rate / 10 { inE += x * x; outE += a * a } }
+                if outE > inE * 1.0001 { boosted = true }
+            }
+            check(abs(feed - d.feedDb) < 0.6 && peak <= 1.0000001 && !boosted, "crossfeed \(level.name) @\(rate): feed \(String(format: "%.2f", feed)) dB, no boost, no clip")
+        }
+    }
+    let sleep = SleepTimer(); let t0 = Date()
+    sleep.set(.minutes, minutes: 15, now: t0)
+    check(abs((sleep.remaining(now: t0, trackRemaining: 5, lastOfAlbum: false, lastOfQueue: false) ?? 0) - 900) < 0.01, "sleep: minutes")
+    sleep.set(.endOfAlbum, now: t0)
+    check(sleep.remaining(now: t0, trackRemaining: 30, lastOfAlbum: false, lastOfQueue: false) == nil && sleep.remaining(now: t0, trackRemaining: 30, lastOfAlbum: true, lastOfQueue: false) == 30, "sleep: end of album")
+    check(SleepTimer.gain(nil) == 1 && SleepTimer.gain(9) == 1 && abs(SleepTimer.gain(4) - 0.25) < 1e-12 && SleepTimer.gain(0) == 0, "sleep: squared fade over the last 8 s")
+    var pp = PlaybackPreferences(); pp.crossfadeSeconds = 6
+    let ppj = try PlayerJson.decoder.decode(PlaybackPreferences.self, from: try PlayerJson.encoder.encode(pp))
+    check(ppj.crossfadeSeconds == 6 && ppj.gapless && PlaybackPreferences().crossfadeSeconds == 0, "playback-settings.json round-trips; crossfade off by default")
+    var eq = EqualizerPreferences(); eq.crossfeed = .chuMoy
+    let eqj = String(decoding: try PlayerJson.encoder.encode(eq), as: UTF8.self)
+    check(eqj.contains("\"ChuMoy\"") && EqualizerPreferences().crossfeed == .off && eq.profile.changesSamples(channels: 2) && !eq.profile.changesSamples(channels: 1), "crossfeed saved by name, off by default, stereo only")
+}
 // Album quality tiers (AlbumQualityTests.cs essentials)
 do {
     func t(_ codec: String, _ bits: Int, _ rate: Int) -> Track { let x = Track(); x.codec = codec; x.bits = bits; x.sampleRate = rate; x.path = "/a." + codec; return x }

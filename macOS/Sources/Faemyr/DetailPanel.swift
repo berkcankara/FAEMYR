@@ -298,6 +298,7 @@ struct VolumeRow: View {
             SeekBar(value: v * 100, maximum: 100, onChange: { model.setVolume($0 / 100) }, onCommit: { model.setVolume($0 / 100); model.playerPrefs.save() })
                 .help(tr("Ses seviyesi"))
             Text("\(Int((v * 100).rounded()))%").font(theme.font(10)).foregroundStyle(theme.muted).frame(width: 36, alignment: .trailing)
+            SleepButton(size: 16).padding(.leading, 4)
         }
         .onScrollWheel { dy in model.setVolume(model.playerPrefs.volume + dy * 0.02); model.playerPrefs.save() }
     }
@@ -391,5 +392,31 @@ struct ScrollWheelCatcher: NSViewRepresentable {
             guard let e = NSApp.currentEvent, e.type == .scrollWheel else { return nil }
             return super.hitTest(point)
         }
+    }
+}
+
+/// Sleep timer (the moon beside the volume): accent while set, tooltip says what is set. A native menu, since
+/// SwiftUI's Menu on macOS drops custom-drawn labels.
+struct SleepButton: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    var size: CGFloat = 16
+    @Local private var anchor = MenuAnchor()
+    var body: some View {
+        let tip = tr("Uyku zamanlayıcısı: ") + model.sleepDescription
+        Button {
+            @MainActor func on(_ mode: SleepTimerMode, _ m: Int = 0) -> Bool { model.sleepTimer.mode == mode && (mode != .minutes || model.sleepTimer.minutes == m) }
+            var entries: [(String, Bool, () -> Void)] = [(tr("Kapalı"), !model.sleepActive, { model.setSleepTimer(.off) }), ("-", false, {})]
+            for m in SleepTimer.minuteChoices { entries.append((trf("{} dakika sonra", m), on(.minutes, m), { model.setSleepTimer(.minutes, minutes: m) })) }
+            entries.append(("-", false, {}))
+            entries.append((tr("Parça bitince"), on(.endOfTrack), { model.setSleepTimer(.endOfTrack) }))
+            entries.append((tr("Albüm bitince"), on(.endOfAlbum), { model.setSleepTimer(.endOfAlbum) }))
+            entries.append((tr("Kuyruk bitince"), on(.endOfQueue), { model.setSleepTimer(.endOfQueue) }))
+            anchor.popUp(entries, height: size + 8)
+        } label: {
+            Icon(name: "sleep", size: size, color: model.sleepActive ? theme.accent : theme.ink).frame(width: size + 8, height: size + 8).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).background(AnchorView(anchor: anchor))
+        .help(tip).accessibilityLabel(tip)
     }
 }

@@ -298,6 +298,7 @@ final class MenuAnchor: NSObject {
         guard let view else { return }
         let menu = NSMenu(); actions = []
         for (i, e) in entries.enumerated() {
+            if e.0 == "-" { menu.addItem(.separator()); actions.append({}); continue }   // "-" draws a separator
             let item = NSMenuItem(title: e.0, action: #selector(choose(_:)), keyEquivalent: "")
             item.target = self; item.tag = i; item.state = e.1 ? .on : .off
             menu.addItem(item); actions.append(e.2)

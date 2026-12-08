@@ -163,6 +163,8 @@ final class AppModel {
     var artistBiography: ArtistBiography?
     var artistBiographyText = ""
     var equalizerPrefs = EqualizerPreferences()
+    var playbackPrefs = PlaybackPreferences()
+    @ObservationIgnored var crossfadeAttempt: String?
     /// Applies a profile to the running output and refreshes the signal path.
     func applyEqualizerLive(_ profile: EqualizerProfile) {
         audio.applyEqualizer(profile)
@@ -192,6 +194,7 @@ final class AppModel {
         }
         audio.volume = Float(playerPrefs.volume); audio.muted = playerPrefs.muted
         equalizerPrefs = EqualizerPreferences.load(); audio.applyEqualizer(equalizerPrefs.profile)
+        playbackPrefs = PlaybackPreferences.load(); audio.setCrossfade(seconds: playbackPrefs.crossfadeSeconds)
         audio.onEnded = { [weak self] in Task { @MainActor in await self?.advance(natural: true) } }
         audio.onAdvanced = { [weak self] t in Task { @MainActor in self?.gaplessAdvanced(t) } }
         audio.onFailed = { [weak self] message in Task { @MainActor in self?.status = message; self?.signalRaw = message; self?.resumePrepared = self?.now != nil } }
@@ -276,7 +279,21 @@ final class AppModel {
         else if resumePrepared { set(\.position, resumeSeconds); set(\.duration, now?.seconds ?? 0) }
         updateListening()
         updateLyricsPlayback()
-        if let t = now, isPlaying, !audio.hasPreloaded, preloadAttempt != t.path, audio.duration - audio.position < 12 { preloadAttempt = t.path; preloadNext() }
+        updateSleepTimer()
+        // Album crossfade (off by default): on an automatic change to another album's track, start the next track
+        // `seconds` before the end; within an album the gapless preload below keeps playback bit-perfect.
+        let fade = playbackPrefs.crossfadeSeconds
+        if fade > 0, let t = now, isPlaying, !audio.crossfading, crossfadeAttempt != t.path, audio.duration - audio.position <= Double(fade) {
+            crossfadeAttempt = t.path
+            let i = order.peek(queue.count, queueIndex, true)
+            if queue.indices.contains(i), AudioEngine.crossfadeApplies(t, queue[i], seconds: fade) {
+                if audio.hasPreloaded { audio.cancelPreload() }
+                if audio.crossfade(to: queue[i], seconds: fade) { gaplessAdvanced(queue[i]) }
+            }
+        }
+        let nextIndex = order.peek(queue.count, queueIndex, true)
+        let crossfadeNext = fade > 0 && now != nil && queue.indices.contains(nextIndex) && AudioEngine.crossfadeApplies(now!, queue[nextIndex], seconds: fade)
+        if !crossfadeNext, let t = now, isPlaying, !audio.hasPreloaded, preloadAttempt != t.path, audio.duration - audio.position < 12 { preloadAttempt = t.path; preloadNext() }
     }
     @ObservationIgnored var preloadAttempt: String?
 
@@ -624,6 +641,55 @@ final class AppModel {
 
     func toggleShuffle() { preloadAttempt = nil; order.setShuffle(!order.shuffle, queue.count, queueIndex); shuffle = order.shuffle; audio.cancelPreload(); updateNextTrack(); saveSession() }
     func cycleRepeat() { preloadAttempt = nil; order.repeat = RepeatMode(rawValue: (order.repeat.rawValue + 1) % 3)!; repeatMode = order.repeat; audio.cancelPreload(); updateNextTrack(); saveSession() }
+
+    // MARK: Sleep timer
+
+    @ObservationIgnored let sleepTimer = SleepTimer()
+    var sleepActive = false
+    var sleepDescription = ""
+    @ObservationIgnored var sleepFading = false
+    @ObservationIgnored var sleepTrack: Track?
+    func setSleepTimer(_ mode: SleepTimerMode, minutes: Int = 0) {
+        sleepTimer.set(mode, minutes: minutes)
+        if !sleepTimer.active { restoreSleepVolume() }
+        status = sleepTimer.active ? tr("Uyku zamanlayıcısı kuruldu · ") + describeSleep() : tr("Uyku zamanlayıcısı kapatıldı.")
+        updateSleepTimer()
+    }
+    func describeSleep() -> String {
+        switch sleepTimer.mode {
+        case .minutes: return trf("{} dk kaldı", max(1, Int(ceil(sleepTimer.deadline.timeIntervalSinceNow / 60))))
+        case .endOfTrack: return tr("parça bitince durur")
+        case .endOfAlbum: return tr("albüm bitince durur")
+        case .endOfQueue: return tr("kuyruk bitince durur")
+        case .off: return tr("kapalı")
+        }
+    }
+    /// Called from tick(): touches only the stream gain while the final fade runs; the saved volume is never changed.
+    func updateSleepTimer() {
+        let desc = describeSleep()
+        if sleepActive != sleepTimer.active { sleepActive = sleepTimer.active }
+        if sleepDescription != desc { sleepDescription = desc }
+        guard sleepTimer.active else { return }
+        let playing = audio.isPlaying
+        let next = now != nil && queueIndex >= 0 && queueIndex < queue.count ? order.peek(queue.count, queueIndex, true) : -1
+        let lastOfQueue = next < 0
+        let lastOfAlbum = lastOfQueue || (now != nil && queue.indices.contains(next) && queue[next].albumKey != now!.albumKey)
+        let trackRemaining = playing || audio.isPaused ? audio.duration - audio.position : .greatestFiniteMagnitude
+        var remaining = sleepTimer.remaining(now: Date(), trackRemaining: trackRemaining, lastOfAlbum: lastOfAlbum, lastOfQueue: lastOfQueue)
+        // A track-end fade that already crossed into the next track stops at once instead of starting over.
+        if sleepFading && sleepTimer.mode != .minutes, let t = sleepTrack, now !== t { remaining = 0 }
+        guard let left = remaining else { return }
+        if left <= 0.12 {
+            sleepTimer.cancel()
+            if playing { audio.pause(); isPlaying = false; isPaused = true }
+            restoreSleepVolume(); status = tr("Uyku zamanlayıcısı çalmayı durdurdu."); updateSleepTimer(); return
+        }
+        guard playing else { return }
+        let gain = SleepTimer.gain(left)
+        if gain < 1 { if !sleepFading { sleepTrack = now }; sleepFading = true; audio.streamGain = Float(gain) }
+        else if sleepFading { restoreSleepVolume() }
+    }
+    func restoreSleepVolume() { sleepTrack = nil; guard sleepFading else { return }; sleepFading = false; audio.streamGain = 1 }
 
     func setVolume(_ v: Double) { playerPrefs.volume = v.clamped(0, 1); audio.volume = Float(playerPrefs.volume); if v > 0 && playerPrefs.muted { playerPrefs.muted = false; audio.muted = false } }
     func toggleMute() { playerPrefs.muted.toggle(); audio.muted = playerPrefs.muted; playerPrefs.save() }

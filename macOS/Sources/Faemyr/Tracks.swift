@@ -262,6 +262,9 @@ struct TrackMenu: View {
         let sel = selection
         Button(sel.count > 1 ? tr("Seçili ") + "\(sel.count)" + tr(" parçayı sıraya ekle") : tr("Sıraya ekle")) { model.enqueue(sel, next: false) }
         Button(tr("Hemen sonra çal")) { model.enqueue(sel, next: true) }
+        if model.view == "album" || model.view == "playlist" {
+            Button(tr(model.view == "album" ? "Albümün tamamını hemen sonra çal" : "Listenin tamamını hemen sonra çal")) { model.enqueue(model.trackRows, next: true) }
+        }
         if model.view == "queue" {
             Button(tr("Seçilenleri kuyruktan çıkar")) { model.removeFromQueue(Set(sel.map(\.path))) }
             Button(tr("Kuyruk değişikliğini geri al · Ctrl+Z")) { model.undoQueue() }.disabled(model.queueUndo.isEmpty)
@@ -351,40 +354,89 @@ struct HeroHeader: View {
     }
 
     @ViewBuilder var tools: some View {
-        let h = theme.ui.albumButtonHeight
+        // v0.10.55: 40 px round glass buttons and a compact Play pill; the format box above is a glass pill of
+        // the same height with a metal rim by resolution tier (QualityPlate.cs).
+        let h = theme.ui.albumActionHeight
         VStack(alignment: .trailing, spacing: 10) {
-            if model.view == "playlist" {
-                HStack(spacing: 8) {
-                    Button { if let p = model.currentPlaylist { PlaylistEditor.open(model, existing: p, smart: p.smartQuery != nil) } } label: { Icon(name: "edit", size: 19, color: theme.ink) }
-                        .buttonStyle(FButtonStyle(padding: EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))).help(tr("Listeyi düzenle"))
-                    Button { if let p = model.currentPlaylist { model.deletePlaylist(p) } } label: { Icon(name: "trash", size: 19, color: theme.ink) }
-                        .buttonStyle(FButtonStyle(padding: EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))).help(tr("Listeyi sil"))
-                }
-                Spacer(minLength: 0)
-            }
             if model.view == "album" && theme.ui.showAlbumQuality {
                 let q = AlbumAudioInfo.from(album)
-                Text(q.text).font(theme.font(12, .medium)).multilineTextAlignment(.center).padding(.horizontal, 8)
-                    .frame(width: 136 + 44 + 12, height: h)
-                    .background(RoundedRectangle(cornerRadius: theme.cardRadius).fill(theme.control)).help(q.details)
+                // Increased contrast (macOS accessibility) keeps the plain outline, like Windows high contrast.
+                let tier = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? QualityTier.none : QualityTier.of(album)
+                QualityPill(text: q.text, tier: tier, height: h)
+                    .help(q.details + (tier == .none ? "" : "\n" + tier.description))
+                    .accessibilityLabel(q.text + (tier == .none ? "" : ", " + tier.name))
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                if model.view == "playlist" {
+                    HeroIconButton(icon: "edit", height: h, help: tr("Listeyi düzenle")) { if let p = model.currentPlaylist { PlaylistEditor.open(model, existing: p, smart: p.smartQuery != nil) } }
+                    HeroIconButton(icon: "trash", height: h, help: tr("Listeyi sil")) { if let p = model.currentPlaylist { model.deletePlaylist(p) } }
+                }
                 if model.view == "album" {
                     let fav = model.favorites.isAlbumFavorite(model.albumKey)
-                    Button { model.toggleAlbumFavorite(model.albumKey) } label: { Icon(name: fav ? "heart-filled" : "heart", size: 24, color: theme.ink).frame(width: 44, height: h) }
-                        .buttonStyle(FButtonStyle(padding: EdgeInsets())).help(tr(fav ? "Albümü favorilerden çıkar" : "Albümü favorilere ekle"))
+                    HeroIconButton(icon: fav ? "heart-filled" : "heart", height: h, help: tr(fav ? "Albümü favorilerden çıkar" : "Albümü favorilere ekle")) { model.toggleAlbumFavorite(model.albumKey) }
                 }
+                HeroIconButton(icon: "playnext", height: h, help: tr(model.view == "album" ? "Albümün tamamını hemen sonra çal" : "Listenin tamamını hemen sonra çal")) {
+                    let songs = model.trackRows; if !songs.isEmpty { model.enqueue(songs, next: true) }
+                }
+                .disabled(model.trackRows.isEmpty)
                 Button {
                     let songs = model.trackRows
                     if !songs.isEmpty { Task { await model.startFromView(songs[model.shuffle ? Int.random(in: 0..<songs.count) : 0]) } }
                 } label: {
-                    HStack(spacing: 10) { Icon(name: "play", size: 20, color: theme.onAccent); Text(tr("Oynat")).font(theme.font(15, .semibold)).foregroundStyle(theme.onAccent) }
-                        .frame(width: 136, height: h)
+                    HStack(spacing: 8) { Icon(name: "play", size: 17, color: theme.onAccent); Text(tr("Oynat")).font(theme.font(14, .semibold)).foregroundStyle(theme.onAccent) }
+                        .padding(.leading, 18).padding(.trailing, 22).frame(minWidth: 108, minHeight: h, maxHeight: h)
                 }
-                .buttonStyle(TransportStyle(size: 0, radius: theme.cardRadius, fill: theme.accent)).frame(width: 136, height: h)
+                .buttonStyle(TransportStyle(size: 0, radius: h / 2, fill: theme.accent)).fixedSize()
                 .help(tr("Oynat"))
             }
         }
+        // The pill is exactly as wide as the button row below it (Width bound to AlbumActions on Windows).
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// HeroIconButton: a round glass button (a translucent tint of the text color) on the album background.
+struct HeroIconButton: View {
+    @Environment(\.theme) var theme
+    let icon: String
+    let height: Double
+    let help: String
+    let action: () -> Void
+    @Local private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Icon(name: icon, size: 19, color: theme.ink).frame(width: height, height: height)
+                .background(Circle().fill(theme.ink.opacity(hover ? 46.0 / 255 : 26.0 / 255)))
+                .overlay(Circle().strokeBorder(theme.ink.opacity(36.0 / 255), lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }.help(help).accessibilityLabel(help)
+    }
+}
+
+/// Glass pill with a 2 pt metal rim stroked at radius height/2 − 1, from the layout constant (never a
+/// measured height). Lossy or unknown formats keep the plain 1 pt glass outline.
+struct QualityPill: View {
+    @Environment(\.theme) var theme
+    let text: String
+    let tier: QualityTier
+    let height: Double
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+        Text(text).font(theme.font(12, .medium)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+            .padding(.horizontal, 16).frame(minHeight: height).frame(maxWidth: .infinity)
+            .background(shape.fill(theme.ink.opacity(26.0 / 255)))
+            .overlay {
+                if tier == .none { shape.strokeBorder(theme.ink.opacity(36.0 / 255), lineWidth: 1) }
+                else {
+                    let offsets: [Double] = [0, 0.18, 0.34, 0.5, 0.68, 0.85, 1]
+                    let stops = zip(tier.rim, offsets).map { Gradient.Stop(color: Color(RGBA(hex: $0.0) ?? RGBA(128, 128, 128)), location: $0.1) }
+                    // inset(by: 1) leaves radius height/2 − 1 with the 2 pt stroke centred 1 pt inside the edge
+                    RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+                        .inset(by: 1)
+                        .stroke(LinearGradient(stops: stops, startPoint: .topLeading, endPoint: UnitPoint(x: 1, y: 0.6)), lineWidth: 2)
+                }
+            }
     }
 }
 

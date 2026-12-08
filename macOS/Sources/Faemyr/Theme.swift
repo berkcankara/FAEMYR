@@ -423,3 +423,25 @@ extension NSImage {
 /// this alias selects the identical property wrapper so the app builds with
 /// Command Line Tools alone.
 typealias Local<Value> = SwiftUI.State<Value>
+
+/// v0.10.55 check box: a rounded 20 pt box that fills with the accent color and shows a check mark.
+struct FCheckboxStyle: ToggleStyle {
+    @Environment(\.theme) var theme
+    @Environment(\.isEnabled) var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(configuration.isOn ? theme.accent : theme.control)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(configuration.isOn ? theme.accent : theme.line, lineWidth: 1.5)
+                    if configuration.isOn { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(theme.onAccent) }
+                }
+                .frame(width: 20, height: 20)
+                configuration.label
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).opacity(enabled ? 1 : 0.45)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
+    }
+}

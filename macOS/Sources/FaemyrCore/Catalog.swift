@@ -268,3 +268,39 @@ public struct AlbumAudioInfo {
         return AlbumAudioInfo(text: span + "-bit/" + rates + "\n" + (ch.count == 1 ? channels(ch.first!) : tr("Farklı kanallar")), details: details)
     }
 }
+
+/// QualityPlate.cs: album resolution tiers shown as a metal rim on the album format pill.
+public enum QualityTier: Int, Comparable {
+    case none, bronze, silver, gold
+    public static func < (a: QualityTier, b: QualityTier) -> Bool { a.rawValue < b.rawValue }
+    static let lossy = ["mp3", "mp2", "aac", "vorbis", "opus", "wma", "ac3", "eac3"]
+    public static func of(_ t: Track) -> QualityTier {
+        if t.isDsd { return .gold }
+        let codec = t.codec.lowercased()
+        if lossy.contains(where: { codec.hasPrefix($0) }) || t.wavPackMode.lowercased().contains("lossy") { return .none }
+        if t.bits <= 0 || t.sampleRate <= 0 { return .none }
+        if t.bits >= 24 && t.sampleRate >= 192000 { return .gold }
+        if t.bits <= 16 && t.sampleRate <= 48000 { return .bronze }
+        return .silver
+    }
+    /// The plate shows what every track of the album reaches.
+    public static func of(_ tracks: [Track]) -> QualityTier { tracks.map(of).min() ?? .none }
+    public var name: String { switch self { case .bronze: return tr("Bronz"); case .silver: return tr("Gümüş"); case .gold: return tr("Altın"); case .none: return "" } }
+    public var description: String {
+        switch self {
+        case .bronze: return tr("Bronz · 16 bit / 48 kHz'e kadar")
+        case .silver: return tr("Gümüş · 16 bit / 48 kHz üzeri, 24 bit / 192 kHz altı")
+        case .gold: return tr("Altın · 24 bit / 192 kHz ve üzeri veya DSD")
+        case .none: return ""
+        }
+    }
+    /// Seven-stop metal gradient (offsets 0, .18, .34, .5, .68, .85, 1).
+    public var rim: [String] {
+        switch self {
+        case .bronze: return ["#7A4425", "#C08457", "#E8B98C", "#A8693F", "#D39A6B", "#8F5530", "#6A3A1E"]
+        case .silver: return ["#8D939B", "#D7DCE2", "#F7F9FB", "#BFC5CC", "#E6EAEE", "#A3AAB2", "#7E858D"]
+        case .gold: return ["#A07A1F", "#E9C866", "#FFF0B0", "#D4AF45", "#F3DA88", "#B8902F", "#8C6A1A"]
+        case .none: return []
+        }
+    }
+}

@@ -186,6 +186,8 @@ public struct InterfacePreferences: Codable, Equatable {
     public var playSize: Double = 48
     public var playRoundness: Double = 100
     public var albumButtonHeight: Double = 52
+    /// Album page button height (34–52, default 40). Replaces AlbumButtonHeight, which is ignored.
+    public var albumActionHeight: Double = 40
     public var playerFrames = true
     public var showSignal = true
     public var showVisualizer = true
@@ -215,7 +217,7 @@ public struct InterfacePreferences: Codable, Equatable {
         case showAlbumQuality = "ShowAlbumQuality", showNextTrack = "ShowNextTrack", albumArtworkBackground = "AlbumArtworkBackground", artworkOpacity = "ArtworkOpacity", artworkBlur = "ArtworkBlur"
         case showTrackFavorites = "ShowTrackFavorites", showTrackNumbers = "ShowTrackNumbers", showRatings = "ShowRatings", showArtists = "ShowArtists", artistsInAlbums = "ArtistsInAlbums"
         case showFormats = "ShowFormats", showBitrate = "ShowBitrate", showWaveforms = "ShowWaveforms", showDurations = "ShowDurations", technicalColumnsEverywhere = "TechnicalColumnsEverywhere"
-        case playerHeight = "PlayerHeight", playerSideWidth = "PlayerSideWidth", playSize = "PlaySize", playRoundness = "PlayRoundness", albumButtonHeight = "AlbumButtonHeight", playerFrames = "PlayerFrames"
+        case playerHeight = "PlayerHeight", playerSideWidth = "PlayerSideWidth", playSize = "PlaySize", playRoundness = "PlayRoundness", albumButtonHeight = "AlbumButtonHeight", albumActionHeight = "AlbumActionHeight", playerFrames = "PlayerFrames"
         case showSignal = "ShowSignal", showVisualizer = "ShowVisualizer", showSeek = "ShowSeek", showTimes = "ShowTimes", showVolume = "ShowVolume", showShuffle = "ShowShuffle", showRepeat = "ShowRepeat"
         case visualizerFps = "VisualizerFps", traceWidth = "TraceWidth", traceGlow = "TraceGlow", traceOpacity = "TraceOpacity", visualizerMode = "VisualizerMode", lyricsGlow = "LyricsGlow"
         case autoHideScrollbars = "AutoHideScrollbars", scrollbarWidth = "ScrollbarWidth", scrollbarDelay = "ScrollbarDelay"
@@ -240,7 +242,7 @@ public struct InterfacePreferences: Codable, Equatable {
         bool(.albumArtworkBackground, &p.albumArtworkBackground); dbl(.artworkOpacity, &p.artworkOpacity); dbl(.artworkBlur, &p.artworkBlur)
         bool(.showTrackFavorites, &p.showTrackFavorites); bool(.showTrackNumbers, &p.showTrackNumbers); bool(.showRatings, &p.showRatings); bool(.showArtists, &p.showArtists); bool(.artistsInAlbums, &p.artistsInAlbums)
         bool(.showFormats, &p.showFormats); bool(.showBitrate, &p.showBitrate); bool(.showWaveforms, &p.showWaveforms); bool(.showDurations, &p.showDurations); bool(.technicalColumnsEverywhere, &p.technicalColumnsEverywhere)
-        dbl(.playerHeight, &p.playerHeight); dbl(.playerSideWidth, &p.playerSideWidth); dbl(.playSize, &p.playSize); dbl(.playRoundness, &p.playRoundness); dbl(.albumButtonHeight, &p.albumButtonHeight)
+        dbl(.playerHeight, &p.playerHeight); dbl(.playerSideWidth, &p.playerSideWidth); dbl(.playSize, &p.playSize); dbl(.playRoundness, &p.playRoundness); dbl(.albumButtonHeight, &p.albumButtonHeight); dbl(.albumActionHeight, &p.albumActionHeight)
         bool(.playerFrames, &p.playerFrames); bool(.showSignal, &p.showSignal); bool(.showVisualizer, &p.showVisualizer); bool(.showSeek, &p.showSeek); bool(.showTimes, &p.showTimes)
         bool(.showVolume, &p.showVolume); bool(.showShuffle, &p.showShuffle); bool(.showRepeat, &p.showRepeat)
         dbl(.visualizerFps, &p.visualizerFps); dbl(.traceWidth, &p.traceWidth); dbl(.traceGlow, &p.traceGlow); dbl(.traceOpacity, &p.traceOpacity)
@@ -265,7 +267,7 @@ public struct InterfacePreferences: Codable, Equatable {
         waveformMaximum = Self.bound(waveformMaximum, 100, 260, 176); artistColumnWidth = Self.bound(artistColumnWidth, 100, 260, 150)
         artworkOpacity = Self.bound(artworkOpacity, 0, 70, 30); artworkBlur = Self.bound(artworkBlur, 0, 120, 90); playerHeight = Self.bound(playerHeight, 110, 200, 120)
         playerSideWidth = Self.bound(playerSideWidth, 260, 340, 260); playSize = Self.bound(playSize, 40, 64, 48); playRoundness = Self.bound(playRoundness, 0, 100, 100)
-        albumButtonHeight = Self.bound(albumButtonHeight, 44, 60, 52); visualizerFps = Self.bound(visualizerFps, 30, 120, 60); traceWidth = Self.bound(traceWidth, 0.8, 3.5, 1.4)
+        albumButtonHeight = Self.bound(albumButtonHeight, 44, 60, 52); albumActionHeight = Self.bound(albumActionHeight, 34, 52, 40); visualizerFps = Self.bound(visualizerFps, 30, 120, 60); traceWidth = Self.bound(traceWidth, 0.8, 3.5, 1.4)
         traceGlow = Self.bound(traceGlow, 0, 45, 12); traceOpacity = Self.bound(traceOpacity, 20, 100, 100); scrollbarWidth = Self.bound(scrollbarWidth, 6, 16, 12); scrollbarDelay = Self.bound(scrollbarDelay, 0.5, 4, 1.5)
         if let m = visualizerMode, !(0...3).contains(m) { visualizerMode = nil }
     }

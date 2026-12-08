@@ -545,6 +545,29 @@ final class AppModel {
 
     // MARK: Playback
 
+    // Filled in by the Browse and radio steps.
+    func browseTracks() -> [Track] { library }
+    func stopRadio() {}
+
+    /// PagePlay.cs: the tracks the page's shuffle Play button plays.
+    func pagePlayTracks() -> [Track] {
+        switch view {
+        case "albums", "artists": return library
+        case "favorites": return favoritesTab == "albums" ? library.filter { favorites.isAlbumFavorite($0.albumKey) } : library.filter { $0.isFavorite }
+        case "browse": return browseTracks()
+        default: return []
+        }
+    }
+    /// Shuffles the page's tracks once into the queue (Fisher–Yates) and starts at the first; the user's
+    /// shuffle setting is left as it is.
+    func playPageShuffled() async {
+        var tracks = pagePlayTracks()
+        guard !tracks.isEmpty else { return }
+        for i in stride(from: tracks.count - 1, to: 0, by: -1) { tracks.swapAt(i, Int.random(in: 0...i)) }
+        rememberQueue(); stopRadio(); queue = tracks; queueIndex = 0; order.reset(queue.count, 0)
+        try? await play(tracks[0])
+        if view == "queue" { refresh() }
+    }
     func startFromView(_ t: Track) async {
         if view != "queue" { rememberQueue(); queue = trackRows }
         queueIndex = queue.firstIndex { $0 === t } ?? queue.firstIndex { $0.path == t.path } ?? 0

@@ -271,7 +271,7 @@ struct TypographySettings: View {
                 FSwitch(title: tr("Kartların sanatçı ve parça bilgisini göster"), isOn: $model.ui.showCardDetails)
                 FSwitch(title: tr("Sanatçı kapaklarını daire şeklinde göster"), isOn: $model.ui.circularArtists)
                 FSwitch(title: tr("Albüm ses bilgisi kutusunu göster"), isOn: $model.ui.showAlbumQuality)
-                SettingSlider(title: tr("Albüm oynatma düğmesi yüksekliği"), value: $model.ui.albumButtonHeight, range: 44...60)
+                SettingSlider(title: tr("Albüm oynatma düğmesi yüksekliği"), value: $model.ui.albumActionHeight, range: 34...52)
             }
             SettingsGroup(title: tr("Parça listeleri")) {
                 SettingSlider(title: tr("Parça satırı yüksekliği"), value: $model.ui.rowHeight, range: 38...82)
@@ -378,7 +378,7 @@ struct PanelSettings: View {
             }
             ForEach(keys.filter { query.isEmpty || tr($0).ciContains(query) }, id: \.self) { key in
                 Toggle(tr(key), isOn: Binding(get: { model.panel.isVisible(key) }, set: { on in model.panel.hiddenFields.removeAll { $0.caseInsensitiveCompare(key) == .orderedSame }; if !on { model.panel.hiddenFields.append(key) } }))
-                    .toggleStyle(.checkbox).font(.system(size: 13))
+                    .toggleStyle(FCheckboxStyle()).font(.system(size: 13))
             }
             Button(tr("Varsayılanlar")) { model.panel = PanelPreferences() }.buttonStyle(FButtonStyle()).padding(.top, 12)
         }
@@ -523,7 +523,7 @@ struct EqualizerSettings: View {
             }.font(.system(size: 12)).foregroundStyle(theme.muted)
             ForEach($rows) { $row in
                 HStack(spacing: 8) {
-                    Toggle("", isOn: $row.on).labelsHidden().toggleStyle(.checkbox).frame(width: 28).help(tr("Bandı etkinleştir"))
+                    Toggle("", isOn: $row.on).labelsHidden().toggleStyle(FCheckboxStyle()).frame(width: 28).help(tr("Bandı etkinleştir"))
                     FPicker(items: EqualizerBandType.allCases, label: { $0.title }, selection: $row.type, height: 36).frame(width: 150)
                     FTextField(placeholder: "", text: $row.frequency).frame(width: 110)
                     FTextField(placeholder: "", text: $row.gain).frame(width: 100)

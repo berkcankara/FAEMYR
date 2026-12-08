@@ -28,6 +28,16 @@ check(ArtistCatalog.credits("AC/DC").map(\.profile) == ["AC/DC"], "AC/DC kept")
 check(ArtistCatalog.credits("Tiësto feat. Kirsty Hawkshaw").map(\.profile) == ["Tiësto"], "feature split")
 check(ArtistCatalog.credits("Above & Beyond & Zoë Johnston").map(\.profile) == ["Above & Beyond"], "compound artist")
 
+// Album quality tiers (AlbumQualityTests.cs essentials)
+do {
+    func t(_ codec: String, _ bits: Int, _ rate: Int) -> Track { let x = Track(); x.codec = codec; x.bits = bits; x.sampleRate = rate; x.path = "/a." + codec; return x }
+    check(QualityTier.of(t("flac", 16, 44100)) == .bronze && QualityTier.of(t("flac", 16, 48000)) == .bronze, "bronze up to 16-bit / 48 kHz")
+    check(QualityTier.of(t("flac", 24, 96000)) == .silver && QualityTier.of(t("flac", 16, 96000)) == .silver && QualityTier.of(t("flac", 24, 48000)) == .silver, "silver in between")
+    check(QualityTier.of(t("flac", 24, 192000)) == .gold && QualityTier.of(t("flac", 32, 384000)) == .gold, "gold from 24-bit / 192 kHz")
+    let dsd = Track(); dsd.path = "/a.dsf"; dsd.codec = "dsd_lsbf"; check(QualityTier.of(dsd) == .gold, "DSD is gold")
+    check(QualityTier.of(t("mp3", 16, 44100)) == .none && QualityTier.of(t("flac", 0, 0)) == .none, "lossy and unknown keep the plain rim")
+    check(QualityTier.of([t("flac", 24, 192000), t("flac", 16, 44100)]) == .bronze, "mixed album shows the lowest tier")
+}
 // Equalizer (EqualizerTests.cs essentials)
 do {
     let boost = EqualizerProfile(enabled: true, preampDb: 0, bands: [EqualizerBand(.peak, 1000, 6, 1)])

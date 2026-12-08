@@ -134,16 +134,59 @@ struct MainContent: View {
     }
 }
 
+/// One header for Albums, Artists, Browse and Favorites (v0.10.55, PagePlay.cs): the title on the left; on the
+/// right the page's tools and the shuffle Play button, always in the same place, every control 40 pt high.
+/// In a narrow window the "Sırala" captions go first, then the sort boxes narrow (235 → 150), then Play
+/// becomes a round icon; the title keeps priority and truncates only as a last resort.
 struct PageHeader: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
+    var hasPlay: Bool { ["albums", "artists", "favorites", "browse"].contains(model.view) }
     var body: some View {
-        HStack(alignment: .center) {
-            Text(model.pageTitle).font(theme.font(theme.ui.pageTitleSize, .semibold)).lineLimit(1)
-            Spacer(minLength: 16)
-            if model.view == "albums" { AlbumSortTools(grouping: true) }
-            if model.view == "artists" { ArtistSortTools() }
+        HStack(alignment: .center, spacing: 16) {
+            Text(model.pageTitle).font(theme.font(theme.ui.pageTitleSize, .semibold)).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+            Spacer(minLength: 0)
+            if hasPlay {
+                ViewThatFits(in: .horizontal) {
+                    tools(caption: true, box: 235, iconPlay: false)
+                    tools(caption: false, box: 235, iconPlay: false)
+                    tools(caption: false, box: 190, iconPlay: false)
+                    tools(caption: false, box: 150, iconPlay: false)
+                    tools(caption: false, box: 150, iconPlay: true)
+                }
+            } else {
+                if model.view == "albums" { AlbumSortTools(grouping: true) }
+            }
         }
+    }
+    @ViewBuilder func tools(caption: Bool, box: CGFloat, iconPlay: Bool) -> some View {
+        HStack(spacing: 10) {
+            if model.view == "albums" { AlbumSortTools(grouping: true, caption: caption, box: box) }
+            if model.view == "artists" { ArtistSortTools(caption: caption, box: box) }
+            if model.view == "favorites" && model.favoritesTab == "albums" { AlbumSortTools(grouping: false, caption: caption, box: box) }
+            PagePlayButton(iconOnly: iconPlay)
+        }
+        .fixedSize()
+    }
+}
+
+/// Plays the page's tracks in a random order (shuffled once into the queue); the shuffle setting is unchanged.
+struct PagePlayButton: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    var iconOnly = false
+    var body: some View {
+        let empty = model.pagePlayTracks().isEmpty
+        Button { Task { await model.playPageShuffled() } } label: {
+            HStack(spacing: 8) {
+                Icon(name: "shuffle", size: 17, color: theme.onAccent)
+                if !iconOnly { Text(tr("Oynat")).font(theme.font(14, .semibold)).foregroundStyle(theme.onAccent) }
+            }
+            .padding(.horizontal, iconOnly ? 0 : 18).frame(width: iconOnly ? 40 : nil, height: 40).frame(minWidth: iconOnly ? 40 : 108)
+        }
+        .buttonStyle(TransportStyle(size: 0, radius: 20, fill: theme.accent)).fixedSize()
+        .disabled(empty).opacity(empty ? 0.45 : 1)
+        .help(tr("Karışık sırayla oynat")).accessibilityLabel(tr("Karışık sırayla oynat"))
     }
 }
 
@@ -151,12 +194,14 @@ struct AlbumSortTools: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
     var grouping: Bool
+    var caption = true
+    var box: CGFloat = 235
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 0) {
-            Text(tr("Sırala")).font(theme.font(11)).foregroundStyle(theme.muted).padding(.trailing, 10)
-            FPicker(items: albumSortChoices, label: { $0.label }, selection: Binding(get: { albumSortChoices.first { $0.mode == model.albumSort.mode }! }, set: { model.albumSort.mode = $0.mode; model.albumSort.save(); model.refresh() }), height: 36)
-                .frame(width: 235)
+            if caption { Text(tr("Sırala")).font(theme.font(11)).foregroundStyle(theme.muted).padding(.trailing, 10) }
+            FPicker(items: albumSortChoices, label: { $0.label }, selection: Binding(get: { albumSortChoices.first { $0.mode == model.albumSort.mode }! }, set: { model.albumSort.mode = $0.mode; model.albumSort.save(); model.refresh() }), height: 40)
+                .frame(width: box)
             if grouping {
                 let alphabetical = model.albumSort.mode == .artist || model.albumSort.mode == .title
                 GroupingToggle(on: alphabetical && model.albumSort.groupByLetter, enabled: alphabetical) { model.albumSort.groupByLetter.toggle(); model.albumSort.save(); model.refresh() }
@@ -168,11 +213,13 @@ struct AlbumSortTools: View {
 struct ArtistSortTools: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
+    var caption = true
+    var box: CGFloat = 235
     var body: some View {
         HStack(spacing: 0) {
-            Text(tr("Sırala")).font(theme.font(11)).foregroundStyle(theme.muted).padding(.trailing, 10)
-            FPicker(items: artistSortChoices, label: { $0.label }, selection: Binding(get: { artistSortChoices.first { $0.mode == model.albumSort.artistMode }! }, set: { model.albumSort.artistMode = $0.mode; model.albumSort.save(); model.refresh() }), height: 36)
-                .frame(width: 235)
+            if caption { Text(tr("Sırala")).font(theme.font(11)).foregroundStyle(theme.muted).padding(.trailing, 10) }
+            FPicker(items: artistSortChoices, label: { $0.label }, selection: Binding(get: { artistSortChoices.first { $0.mode == model.albumSort.artistMode }! }, set: { model.albumSort.artistMode = $0.mode; model.albumSort.save(); model.refresh() }), height: 40)
+                .frame(width: box)
             GroupingToggle(on: model.albumSort.groupByLetter, enabled: true) { model.albumSort.groupByLetter.toggle(); model.albumSort.save(); model.refresh() }
         }
     }
@@ -185,10 +232,10 @@ struct GroupingToggle: View {
     var body: some View {
         Button(action: action) {
             HoverWrap { h in
-                Icon(name: "grouped", size: 22, color: on ? theme.onAccent : theme.ink)
-                    .frame(width: 36, height: 36)
-                    .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(on ? theme.accent : h ? theme.hover : theme.control))
-                    .overlay(RoundedRectangle(cornerRadius: theme.buttonRadius).strokeBorder(on ? theme.accent : theme.line, lineWidth: 1))
+                Icon(name: "grouped", size: 20, color: on ? theme.onAccent : theme.ink)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(on ? theme.accent : h ? theme.hover : theme.control))
+                    .overlay(Circle().strokeBorder(on ? theme.accent : theme.line, lineWidth: 1))
             }
         }
         .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4).padding(.leading, 8)
@@ -330,6 +377,7 @@ struct AlbumCardView: View {
         }
         .contextMenu {
             Button(tr(model.favorites.isAlbumFavorite(card.key) ? "Favorilerden çıkar" : "Favorile")) { model.toggleAlbumFavorite(card.key) }
+            Button(tr("Hemen sonra çal")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == card.key }), next: true) }
             Button(tr("Sıraya ekle")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == card.key }), next: false) }
             Button(tr("Hemen sonra çal")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == card.key }), next: true) }
         }

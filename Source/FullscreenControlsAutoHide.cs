@@ -15,6 +15,8 @@ public sealed class FullscreenControlsIdleState
  public bool CursorHidden{get;private set;}
  double lastMotion;Point pointer;
  public void Reset(double seconds,Point position){Hidden=CursorHidden=false;lastMotion=seconds;pointer=position;}
+ // Keyboard activity: the cursor and top buttons return, the player stays as it is.
+ public void Wake(double seconds){lastMotion=seconds;CursorHidden=false;}
  public bool Move(Point position,Rect hotzone,double seconds)
  {
   // WPF can synthesize mouse events during animation without physical motion.
@@ -46,15 +48,17 @@ public partial class MainWindow
   Closed+=(_,_)=>{try{fullscreenControlsInputSource?.RemoveHook(FullscreenControlsNativeMouseMove);}catch(ObjectDisposedException){}fullscreenControlsInputSource=null;};
   fullscreenControlsIdleTimer.Tick+=(_,_)=>FullscreenControlsIdleTick();
   FullscreenControlsHotzone.SizeChanged+=(_,_)=>{if(fullscreenPlayer&&fullscreenControlsIdle.Hidden)SlideFullscreenControls(false);};
+  // Tabbing to a faded top button brings the buttons back.
+  FullscreenTopButtons.GotKeyboardFocus+=(_,_)=>{if(InputManager.Current.MostRecentInputDevice is KeyboardDevice)WakeFullscreenControls();};
  }
  void StartFullscreenControlsAutoHide()
  {
   if(!fullscreenCursorCaptured){fullscreenCursorRestore=FullscreenRoot.ReadLocalValue(CursorProperty);fullscreenForceCursorRestore=FullscreenRoot.ReadLocalValue(ForceCursorProperty);fullscreenCursorCaptured=true;}
-  fullscreenControlsIdle.Reset(FullscreenControlsClock,Mouse.GetPosition(FullscreenRoot));ApplyFullscreenCursor();SlideFullscreenControls(false);fullscreenControlsIdleTimer.Start();
+  fullscreenControlsIdle.Reset(FullscreenControlsClock,Mouse.GetPosition(FullscreenRoot));ApplyFullscreenCursor();UpdateFullscreenTopButtons(false);SlideFullscreenControls(false);fullscreenControlsIdleTimer.Start();
  }
  void StopFullscreenControlsAutoHide()
  {
-  fullscreenControlsIdleTimer.Stop();fullscreenControlsIdle.Reset(FullscreenControlsClock,new Point());ApplyFullscreenCursor();fullscreenCursorCaptured=false;SlideFullscreenControls(false);
+  fullscreenControlsIdleTimer.Stop();fullscreenControlsIdle.Reset(FullscreenControlsClock,new Point());ApplyFullscreenCursor();UpdateFullscreenTopButtons(false);fullscreenCursorCaptured=false;SlideFullscreenControls(false);
  }
  Rect FullscreenControlsHotspot()=>new(FullscreenControlsHotzone.TranslatePoint(new Point(),FullscreenRoot),FullscreenControlsHotzone.RenderSize);
  IntPtr FullscreenControlsNativeMouseMove(IntPtr hwnd,int message,IntPtr wParam,IntPtr lParam,ref bool handled)
@@ -74,14 +78,32 @@ public partial class MainWindow
   if(!fullscreenPlayer)return;
   bool cursorWasHidden=fullscreenControlsIdle.CursorHidden;
   if(fullscreenControlsIdle.Move(position,FullscreenControlsHotspot(),FullscreenControlsClock)){SlideFullscreenControls(true);fullscreenControlsIdleTimer.Start();}
-  if(cursorWasHidden&&!fullscreenControlsIdle.CursorHidden){ApplyFullscreenCursor();fullscreenControlsIdleTimer.Start();}
+  if(cursorWasHidden&&!fullscreenControlsIdle.CursorHidden){ApplyFullscreenCursor();UpdateFullscreenTopButtons(true);fullscreenControlsIdleTimer.Start();}
+ }
+ void WakeFullscreenControls()
+ {
+  if(!fullscreenPlayer||!fullscreenControlsIdle.CursorHidden)return;
+  fullscreenControlsIdle.Wake(FullscreenControlsClock);ApplyFullscreenCursor();UpdateFullscreenTopButtons(true);fullscreenControlsIdleTimer.Start();
+ }
+ // Over the visualizer the top buttons leave with the cursor when the mouse
+ // rests, so nothing but the picture (and the lyrics, if open) stays.
+ bool FullscreenTopButtonsHidden=>fullscreenPlayer&&fullscreenVisualizerActive&&fullscreenControlsIdle.CursorHidden;
+ void UpdateFullscreenTopButtons(bool animate)
+ {
+  bool hidden=FullscreenTopButtonsHidden;
+  if(hidden&&FullscreenTopButtons.IsKeyboardFocusWithin)FullscreenRoot.Focus();
+  FullscreenTopButtons.IsHitTestVisible=!hidden;
+  double current=FullscreenTopButtons.Opacity,target=hidden?0:1;
+  FullscreenTopButtons.BeginAnimation(OpacityProperty,null);FullscreenTopButtons.Opacity=target;
+  if(!animate||!SystemParameters.ClientAreaAnimation||Math.Abs(current-target)<.01)return;
+  FullscreenTopButtons.BeginAnimation(OpacityProperty,new DoubleAnimation(current,target,TimeSpan.FromMilliseconds(hidden?420:180)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseInOut},FillBehavior=FillBehavior.Stop},HandoffBehavior.SnapshotAndReplace);
  }
  void FullscreenControlsIdleTick()
  {
   if(!fullscreenPlayer){StopFullscreenControlsAutoHide();return;}
   bool interacting=dragging||FullscreenRoot.IsMouseCaptureWithin||Scope.ContextMenu?.IsOpen==true||SignalBox.ContextMenu?.IsOpen==true||FullscreenRoot.IsMouseOver&&Mouse.LeftButton==MouseButtonState.Pressed;
   if(!fullscreenControlsIdle.Tick(FullscreenControlsClock,interacting))return;
-  fullscreenControlsIdleTimer.Stop();ApplyFullscreenCursor();SlideFullscreenControls(true);
+  fullscreenControlsIdleTimer.Stop();ApplyFullscreenCursor();UpdateFullscreenTopButtons(true);SlideFullscreenControls(true);
  }
  void ApplyFullscreenCursor()
  {
@@ -95,7 +117,8 @@ public partial class MainWindow
  void SlideFullscreenControls(bool animate)
  {
   CenterFullscreenContent(animate);
-  bool hidden=fullscreenControlsIdle.Hidden;
+  // The glass style keeps the controls; only the cursor hides when idle.
+  bool hidden=fullscreenControlsIdle.Hidden&&!fullscreenGlassActive;
   if(hidden&&FullscreenControls.IsKeyboardFocusWithin)FullscreenRoot.Focus();
   FullscreenControls.IsEnabled=FullscreenControls.IsHitTestVisible=!hidden;
   ToolTipService.SetIsEnabled(Scope,!hidden);

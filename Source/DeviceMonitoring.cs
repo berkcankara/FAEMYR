@@ -10,7 +10,7 @@ public partial class MainWindow
    if(checkingDevices||closed)return;checkingDevices=true;
    try
    {
-    var devices=await Task.Run(AudioEngine.Devices);if(closed)return;string? active=audio.ActiveDeviceId;
+    var devices=await Task.Run(AudioEngine.OutputDevices);if(closed)return;string? active=audio.ActiveDeviceId;
     if(active!=null&&!devices.Any(d=>d.Id==active))
     {
      resumeSeconds=audio.Position.TotalSeconds;resumePrepared=now!=null;playCts?.Cancel();audio.Stop();Scope.Reset();SetSignal(L.T("Çıkış aygıtı çıkarıldı. Aygıtı bağlayıp Oynat'a basabilirsin."));SyncPlaybackVisuals(true);

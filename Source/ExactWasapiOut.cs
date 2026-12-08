@@ -39,7 +39,7 @@ sealed class WasapiRenderEndpoint(AudioClient client):IRenderEndpoint
 }
 // Explicit WASAPI lifecycle. Shared mode receives the actual Windows mix format;
 // no AutoConvertPcm, implicit fallback or hidden resampler is enabled here.
-public sealed class ExactWasapiOut : IDisposable
+public sealed class ExactWasapiOut : IAudioOutput
 {
  readonly IRenderEndpoint client;readonly AudioClientShareMode mode;readonly object gate=new();readonly AutoResetEvent wake=new(false);readonly SynchronizationContext? context=SynchronizationContext.Current;
  IWaveProvider? source;Thread? thread;byte[] bytes=[];bool disposed,initialized,started,draining;volatile PlaybackState state;long lastPosition;

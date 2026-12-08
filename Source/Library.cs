@@ -20,7 +20,10 @@ public sealed class Track : System.ComponentModel.INotifyPropertyChanged
  [System.Text.Json.Serialization.JsonIgnore] public int Rating{get=>rating;set{value=Math.Clamp(value,0,5);if(rating==value)return;rating=value;PropertyChanged?.Invoke(this,new(nameof(Rating)));}}
  [System.Text.Json.Serialization.JsonIgnore] public string FavoriteAction=>L.T(IsFavorite?"Favorilerden çıkar":"Favorilere ekle");
  [System.Text.Json.Serialization.JsonIgnore] public string FavoriteIcon=>IsFavorite?"heart-filled":"heart";
- [System.Text.Json.Serialization.JsonIgnore] public bool IsCurrent{get=>isCurrent;set{if(isCurrent==value)return;isCurrent=value;PropertyChanged?.Invoke(this,new(nameof(IsCurrent)));}}
+ [System.Text.Json.Serialization.JsonIgnore] public bool IsCurrent{get=>isCurrent;set{if(isCurrent==value)return;isCurrent=value;PropertyChanged?.Invoke(this,new(nameof(IsCurrent)));PropertyChanged?.Invoke(this,new(nameof(AccessibleName)));}}
+ // What a screen reader announces for a track row: the same facts a sighted
+ // user reads in the row, in reading order.
+ [System.Text.Json.Serialization.JsonIgnore] public string AccessibleName=>string.Join(", ",new[]{Title,Artist,Album,Duration}.Where(s=>!string.IsNullOrWhiteSpace(s)))+(IsCurrent?", "+L.T("şu an çalıyor"):"");
  [System.Text.Json.Serialization.JsonIgnore] public bool IsAnimating{get=>isAnimating;set{if(isAnimating==value)return;isAnimating=value;PropertyChanged?.Invoke(this,new(nameof(IsAnimating)));}}
  WaveformData? waveform;string waveformStatus="Sırada";
  [System.Text.Json.Serialization.JsonIgnore] public WaveformData? Waveform {get=>waveform;set{waveform=value;PropertyChanged?.Invoke(this,new(nameof(Waveform)));}}

@@ -48,10 +48,10 @@ public partial class MainWindow
   if(node is ScrollViewer viewer)return viewer;if(node==null)return null;
   for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)if(FindScroll(VisualTreeHelper.GetChild(node,i)) is {} child)return child;return null;
  }
- ScrollViewer? CurrentScroll()=>view=="artist"?ArtistProfileScroll:FindScroll(view switch{"albums"=>Albums,"artists"=>Artists,"playlists"=>PlaylistCards,"favorites" when favoritesTab=="albums"=>Albums,_=>Tracks});
+ ScrollViewer? CurrentScroll()=>view=="artist"?ArtistProfileScroll:view=="stats"?StatsScroll:FindScroll(view switch{"browse" when !BrowseShowsTracks=>BrowseEntries,"albums"=>Albums,"artists"=>Artists,"playlists"=>PlaylistCards,"favorites" when favoritesTab=="albums"=>Albums,_=>Tracks});
  PlayerSession CaptureSession()
  {
-  var scroll=CurrentScroll();return new(){Queue=queue.Select(t=>t.Path).ToList(),QueueIndex=queueIndex,TrackPath=now?.Path,Seconds=PlayerPosition.TotalSeconds,View=view,AlbumKey=albumKey,ArtistName=artistName,PlaylistId=playlistId,Search="",FavoritesTab=favoritesTab,SelectedPath=(Tracks.SelectedItem as Track)?.Path,ScrollOffset=scroll?.VerticalOffset??0,HorizontalOffset=scroll?.HorizontalOffset??0,PanelOffset=DetailScroll.VerticalOffset,Shuffle=order.Shuffle,Repeat=order.Repeat,Order=order.Capture(),SmartViewIndex=SmartView.SelectedIndex};
+  var scroll=CurrentScroll();return new(){Queue=queue.Select(t=>t.Path).ToList(),QueueIndex=queueIndex,TrackPath=now?.Path,Seconds=PlayerPosition.TotalSeconds,View=view,AlbumKey=albumKey,ArtistName=artistName,PlaylistId=playlistId,Search="",FavoritesTab=favoritesTab,SelectedPath=(Tracks.SelectedItem as Track)?.Path,ScrollOffset=scroll?.VerticalOffset??0,HorizontalOffset=scroll?.HorizontalOffset??0,PanelOffset=DetailScroll.VerticalOffset,Shuffle=order.Shuffle,Repeat=order.Repeat,Order=order.Capture(),SmartViewIndex=SmartView.SelectedIndex,RadioSeed=radio?.Origin.Path};
  }
  void SaveSession(bool closing)
  {
@@ -67,9 +67,10 @@ public partial class MainWindow
   order.Repeat=Enum.IsDefined(saved.Repeat)?saved.Repeat:RepeatMode.Off;order.SetShuffle(saved.Shuffle,queue.Count,queueIndex);
   if(saved.Order is {} state&&resolved.Queue.Count==saved.Queue.Count&&state.History!=null&&state.Remaining!=null&&state.Priority!=null&&state.History.Concat(state.Remaining).Concat(state.Priority).All(i=>i>=0&&i<queue.Count)&&Enum.IsDefined(state.Repeat))order.Restore(state);
   SmartView.SelectedIndex=Math.Clamp(saved.SmartViewIndex,0,SmartView.Items.Count-1);
-  RepeatOne.Visibility=Visible(order.Repeat==RepeatMode.One);RepeatButton.ToolTip="Tekrar: "+(order.Repeat==RepeatMode.Off?L.T("kapalı"):order.Repeat==RepeatMode.All?L.T("tüm kuyruk"):L.T("tek parça"));ShuffleButton.ToolTip=L.T("Karışık çalma: ")+(order.Shuffle?L.T("açık"):L.T("kapalı"));UpdateAccentControls();
+  RepeatOne.Visibility=Visible(order.Repeat==RepeatMode.One);RepeatButton.ToolTip=L.T("Tekrar: ")+(order.Repeat==RepeatMode.Off?L.T("kapalı"):order.Repeat==RepeatMode.All?L.T("tüm kuyruk"):L.T("tek parça"));ShuffleButton.ToolTip=L.T("Karışık çalma: ")+(order.Shuffle?L.T("açık"):L.T("kapalı"));UpdateAccentControls();
   albumKey=saved.AlbumKey??"";artistName=saved.ArtistName??"";playlistId=saved.PlaylistId??"";
-  view=saved.View is "albums" or "artists" or "artist" or "tracks" or "favorites" or "playlists" or "playlist" or "queue" or "album"?saved.View:"albums";
+  view=saved.View is "albums" or "artists" or "artist" or "tracks" or "favorites" or "playlists" or "playlist" or "queue" or "album" or "stats" or "browse"?saved.View:"albums";
+  RestoreRadio(saved.RadioSeed);
   if(view=="album"&&!library.Any(t=>t.AlbumKey==albumKey))view="albums";
   if(view=="artist"){if(ArtistCatalog.ResolveSavedProfile(library,artistName) is {} restoredArtist)artistName=restoredArtist;else view="artists";}
   if(view=="playlist"&&CurrentPlaylist==null)view="playlists";

@@ -24,14 +24,15 @@ public partial class MainWindow : Window
  {
   InterfaceSettings.Load();InitializeComponent();Scope.Engine=audio;StartupMetrics.Mark("xaml");AddHandler(ArtistLinks.ArtistRequestedEvent,new RoutedEventHandler(ArtistLinkRequested));InitializeWindowFrame();
   waveforms=new WaveformQueue(System.IO.Path.Combine(Paths.Data,"waveforms"),(t,data,error)=>{if(closed)return;Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>{if(closed||!library.Contains(t))return;t.Waveform=data;t.WaveformStatus=data!=null?L.T("Yerel analiz · krem: bas / turuncu: orta / mavi: tiz"):error;});});
-  InitializeDetailPanel();InitializeLyrics();InitializeAlbumSort();InitializeCollections();InitializeArtistPhotos();InitializeArtistProfile();InitializeThemes();InitializeVisualizer();InitializeFavorites();InitializeListening();InitializeQueueManagement();InitializeSmartLists();
-  DeviceChoice.ItemsSource=new[]{new DeviceOption(null,L.T("Windows varsayılan aygıtı"))};DeviceChoice.SelectedIndex=0;InitializeAudioFeatures();InitializePlayerControls();InitializeDesktopPlayback();InitializeDesktopPlayers();InitializeFullscreenPlayer();InitializeInterfaceCustomization();
-  InitializeTopBar();InitializeSearchResults();WindowRoot.IsEnabled=false;EmptyState.Visibility=Visibility.Collapsed;LibraryStats.Text=L.T("Arşivin hazırlanıyor…");Loaded+=LoadLibrary;
+  InitializeDetailPanel();InitializeLyrics();InitializeAlbumSort();InitializeCollections();InitializeArtistPhotos();InitializeArtistProfile();InitializeThemes();InitializeKeyboardAccess();InitializeVisualizer();InitializeFavorites();InitializeListening();InitializeQueueManagement();InitializeSmartLists();
+  DeviceChoice.ItemsSource=new[]{new DeviceOption(null,L.T("Windows varsayılan aygıtı"))};DeviceChoice.SelectedIndex=0;InitializeAudioFeatures();InitializePlayerControls();InitializeSleepTimer();InitializeDesktopPlayback();InitializeDesktopPlayers();InitializeFullscreenPlayer();InitializeInterfaceCustomization();InitializeHeroScroll();
+  SourceInitialized+=(_,_)=>AsioDrivers.Window=new System.Windows.Interop.WindowInteropHelper(this).Handle;
+  InitializeTopBar();InitializeSearchResults();InitializeMaintenance();InitializeScrobbling();WindowRoot.IsEnabled=false;EmptyState.Visibility=Visibility.Collapsed;LibraryStats.Text=L.T("Arşivin hazırlanıyor…");Loaded+=LoadLibrary;
   audio.Ended+=()=>Dispatcher.BeginInvoke(async ()=>{UpdateStreamTrack();await Advance(true);});
   audio.Failed+=message=>Dispatcher.BeginInvoke(()=>{resumePrepared=now!=null;resumeSeconds=audio.LastFailurePosition.TotalSeconds;Scope.Reset();SetSignal(message);Status.Text=message;});
-  timer.Tick+=(_,_)=>{UpdateStreamTrack();UpdateListening();SyncPlaybackVisuals();UpdateDesktopPlayback();UpdateNextTrack();UpdateLyricsPlayback();UpdateVolumeControls();UpdateFullscreenAmbience();UpdateMiniPlayer();NotifyTrackChange();Scope.Running=IsVisible&&(!fullscreenPlayer||!fullscreenControlsIdle.Hidden)&&InterfaceSettings.Current.ShowVisualizer&&audio.IsPlaying&&audio.Scope!=null&&WindowState!=WindowState.Minimized;if(!dragging){Seek.Maximum=Math.Max(1,PlayerDuration.TotalSeconds);Seek.Value=PlayerPosition.TotalSeconds;}Elapsed.Text=FormatTime(PlayerPosition);TotalTime.Text=FormatTime(PlayerDuration);PlayIcon.Icon=audio.IsPlaying?"pause":"play";};timer.Start();
+  timer.Tick+=(_,_)=>{UpdateStreamTrack();UpdateListening();SyncPlaybackVisuals();UpdateDesktopPlayback();UpdateNextTrack();UpdateLyricsPlayback();UpdateVolumeControls();UpdateSleepTimer();UpdateFullscreenAmbience();UpdateMiniPlayer();NotifyTrackChange();Scope.Running=IsVisible&&FullscreenControlsShown&&InterfaceSettings.Current.ShowVisualizer&&audio.IsPlaying&&audio.Scope!=null&&WindowState!=WindowState.Minimized;if(!dragging){Seek.Maximum=Math.Max(1,PlayerDuration.TotalSeconds);Seek.Value=PlayerPosition.TotalSeconds;}Elapsed.Text=FormatTime(PlayerPosition);TotalTime.Text=FormatTime(PlayerDuration);PlayIcon.Icon=audio.IsPlaying?"pause":"play";};timer.Start();
   order.Reset(queue.Count,queueIndex);TrackArea.SizeChanged+=(_,_)=>{UpdateHeroLayout();UpdateGlassBackdrop();};TrackGlass.SizeChanged+=(_,_)=>UpdateGlassBackdrop();SizeChanged+=(_,_)=>{UpdateHeroLayout();UpdateGlassBackdrop();};
-  Closing+=(_,_)=>{deviceMonitor.Stop();SaveListening();ClosePlayerControls();closed=true;gainScan?.Cancel();CloseLyrics();SavePanelPreferences();StopFolderWatching();waveforms?.Dispose();bitrates?.Dispose();searchDelay.Stop();scanCts?.Cancel();playCts?.Cancel();timer.Stop();Scope.Reset();audio.Dispose();if(libraryReady)try{File.WriteAllText(System.IO.Path.Combine(Paths.Data,"queue.json"),JsonSerializer.Serialize(queue.Select(t=>t.Path)));}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){} _=Task.Run(()=>AudioEngine.TrimCache(cache));store?.Dispose();};
+  Closing+=(_,_)=>{deviceMonitor.Stop();FinishListening();SaveListening();ClosePlayerControls();closed=true;gainScan?.Cancel();CloseLyrics();SavePanelPreferences();StopFolderWatching();waveforms?.Dispose();bitrates?.Dispose();searchDelay.Stop();scanCts?.Cancel();playCts?.Cancel();timer.Stop();Scope.Reset();audio.Dispose();if(libraryReady)try{File.WriteAllText(System.IO.Path.Combine(Paths.Data,"queue.json"),JsonSerializer.Serialize(queue.Select(t=>t.Path)));}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){} _=Task.Run(()=>AudioEngine.TrimCache(cache));store?.Dispose();};
   ContentRendered+=(_,_)=>StartupMetrics.Mark("firstRender");StartupMetrics.Mark("constructorComplete");
  }
  async void RefreshDevices_Click(object s,RoutedEventArgs e)=>await RefreshDevicesAsync();
@@ -45,7 +46,10 @@ public partial class MainWindow : Window
  void UpdateGlassBackdrop()
  {
   if((view!="album"&&view!="playlist")||TrackGlass.ActualWidth<=0||TrackGlass.ActualHeight<=0)return;
-  var origin=TrackGlass.TranslatePoint(new Point(),PaletteLayer);GlassBackdrop.Fill=new VisualBrush(PaletteLayer){ViewboxUnits=BrushMappingMode.Absolute,Viewbox=new Rect(origin,new Size(TrackGlass.ActualWidth,TrackGlass.ActualHeight)),Stretch=Stretch.Fill};
+  // The glass moves while the album header scrolls; reuse the brush then.
+  var origin=TrackGlass.TranslatePoint(new Point(),PaletteLayer);var viewbox=new Rect(origin,new Size(TrackGlass.ActualWidth,TrackGlass.ActualHeight));
+  if(GlassBackdrop.Fill is VisualBrush brush&&brush.Visual==PaletteLayer){brush.Viewbox=viewbox;return;}
+  GlassBackdrop.Fill=new VisualBrush(PaletteLayer){ViewboxUnits=BrushMappingMode.Absolute,Viewbox=viewbox,Stretch=Stretch.Fill};
  }
  void RefreshView()
  {
@@ -55,16 +59,17 @@ public partial class MainWindow : Window
   var queryMatch=TrackQuery.Compile(query,listening,out string queryError);
   IEnumerable<Track> list=query.Length==0?library:library.Where(queryMatch);
   SmartFilterError.Text=queryError;SmartFilterError.Visibility=Visible(queryError.Length>0);
-  bool favoriteAlbums=view=="favorites"&&favoritesTab=="albums",favoriteTracks=view=="favorites"&&!favoriteAlbums;bool gallery=view is "albums" or "artist"||favoriteAlbums,collection=view is "albums" or "artists" or "artist" or "playlists"||favoriteAlbums,hero=view is "album" or "playlist",profile=view=="artist";
+  bool favoriteAlbums=view=="favorites"&&favoritesTab=="albums",favoriteTracks=view=="favorites"&&!favoriteAlbums,browseList=view=="browse"&&!BrowseShowsTracks;bool gallery=view is "albums" or "artist"||favoriteAlbums,collection=view is "albums" or "artists" or "artist" or "playlists" or "stats"||favoriteAlbums||browseList,hero=view is "album" or "playlist",profile=view=="artist";
   LibraryStats.Text=L.T($"{library.Count:N0} parça · {library.Select(t=>t.AlbumKey).Distinct().Count():N0} albüm · {TimeSpan.FromSeconds(library.Sum(t=>t.Seconds)).TotalHours:0.#} saat müzik");
-  EmptyState.Visibility=Visible(library.Count==0&&view!="playlists"&&view!="playlist"&&view!="favorites");
-  AlbumScroll.Visibility=Visible(gallery);ArtistScroll.Visibility=Visible(view=="artists");PlaylistScroll.Visibility=Visible(view=="playlists");Tracks.Visibility=Visible(!collection);
+  EmptyState.Visibility=Visible(library.Count==0&&view!="playlists"&&view!="playlist"&&view!="favorites"&&view!="stats");
+  AlbumScroll.Visibility=Visible(gallery);ArtistScroll.Visibility=Visible(view=="artists");PlaylistScroll.Visibility=Visible(view=="playlists");StatsScroll.Visibility=StatsTools.Visibility=Visible(view=="stats");BrowseScroll.Visibility=Visible(browseList);if(view!="browse")BrowseTools.Visibility=Visibility.Collapsed;Tracks.Visibility=Visible(!collection);
   AlbumSortTools.Visibility=Visible(gallery);ArtistSortTools.Visibility=Visible(view=="artists");PlaylistTools.Visibility=Visible(view=="playlist");NewPlaylistTools.Visibility=Visible(view=="playlists");
   TrackArea.Margin=collection?new Thickness(0):new Thickness(-30,0,-26,-18);
   AlbumHero.Visibility=AlbumActions.Visibility=Visible(hero);CollectionToolbar.Visibility=Visible(!hero);ArtistHero.Visibility=Visible(profile);PageHeader.Visibility=LibraryStats.Visibility=Visible(!hero&&!profile);SectionTitle.Visibility=Visible(!hero);
   ArtistColumn.Visibility=Visible(!hero);Tracks.RowHeight=hero?60:54;BitrateColumn.Visibility=WaveformColumn.Visibility=Visible(hero);
   TrackGlass.Visibility=Visible(hero);CollectionEmpty.Visibility=Visibility.Collapsed;
   if(view=="album")RenderAlbum();else if(view=="playlist")RenderPlaylist();
+  ResetHeroScroll(hero?(view=="album"?"album\n"+albumKey:$"playlist\n{playlistId}"):null);
   if(hero){Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{UpdateHeroLayout();UpdateGlassBackdrop();});}
   SyncPlaybackVisuals(true);
   if(gallery){var artistAlbums=profile?ArtistCatalog.AlbumKeys(library,artistName):null;var source=profile?list.Where(t=>artistAlbums!.Contains(t.AlbumKey)):list;if(favoriteAlbums)source=source.Where(t=>favorites.IsAlbumFavorite(t.AlbumKey));var cards=AlbumSorting.Sort(AlbumCards(source),albumSortSettings.Mode);Func<AlbumCard,string>? sectionKey=view=="albums"&&albumSortSettings.GroupByLetter?albumSortSettings.Mode switch{AlbumSortMode.Artist=>a=>a.Artist,AlbumSortMode.Title=>a=>a.Title,_=>null}:null;Albums.ItemsSource=GallerySections.Rows(cards,InterfaceSettings.Current.AlbumColumns,sectionKey);PageTitle.Text=favoriteAlbums?L.T("Favoriler"):L.T("Albümlerin");if(favoriteAlbums&&cards.Count==0)ShowFavoritesEmpty(query.Length>0?L.T("Albüm bulunamadı."):L.T("Henüz favori albüm yok."),L.T("Albüme sağ tıklayıp Favorile seçeneğini kullanarak veya albümü açıp kalp düğmesiyle buraya ekleyebilirsin."));SectionTitle.Text=profile?L.T("Albümler"):query.Length>0?L.T("Arama sonuçları"):L.T("Albümler");if(profile)RenderArtist(library.Where(t=>ArtistCatalog.Matches(t,artistName)));}
@@ -74,6 +79,8 @@ public partial class MainWindow : Window
    var artists=ArtistCatalog.Cards(list);bool descending=albumSortSettings.ArtistMode==ArtistSortMode.NameDescending;
    Artists.ItemsSource=GallerySections.Rows(descending?artists.AsEnumerable().Reverse():artists,InterfaceSettings.Current.ArtistColumns,albumSortSettings.GroupByLetter?a=>a.Name:null,descending);
   }
+  else if(view=="stats")RenderStatistics();
+  else if(browseList)RenderBrowse();
   else if(view=="playlists")
   {
    foreach(var smart in playlists.Items.Where(p=>p.SmartQuery!=null))smart.SmartCount=PlaylistStore.Resolve(smart,library,listening).Count;PageTitle.Text=L.T("Çalma listelerin");SectionTitle.Text=L.T("Senin seçkin");var matches=playlists.Items.Where(p=>query.Length==0||SearchText.Contains(p.Name+" "+p.Description,query)).OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToList();PlaylistCards.ItemsSource=matches.Chunk(InterfaceSettings.Current.PlaylistColumns).ToArray();
@@ -82,12 +89,13 @@ public partial class MainWindow : Window
   else
   {
    var albumSongs=view=="album"?library.Where(t=>t.AlbumKey==albumKey).ToList():null;
-   IEnumerable<Track> result=view=="queue"?queue:view=="playlist"&&CurrentPlaylist is {} playlist?PlaylistStore.Resolve(playlist,library,listening):albumSongs!=null?AlbumDiscs.Order(albumSongs):library.OrderBy(t=>t.Artist).ThenBy(t=>t.Album).ThenBy(t=>t.Disc).ThenBy(t=>t.Number);
+   IEnumerable<Track> result=view=="queue"?queue:view=="playlist"&&CurrentPlaylist is {} playlist?PlaylistStore.Resolve(playlist,library,listening):albumSongs!=null?AlbumDiscs.Order(albumSongs):view=="browse"?BrowseSelection():library.OrderBy(t=>t.Artist).ThenBy(t=>t.Album).ThenBy(t=>t.Disc).ThenBy(t=>t.Number);
    if(query.Length>0)result=result.Where(queryMatch);if(view=="tracks"&&SmartView.SelectedItem is SmartPreset preset){result=result.Where(TrackQuery.Compile(preset.Query,listening,out _));result=TrackQuery.Sort(result,preset.Sort,listening);}
    if(favoriteTracks)result=result.Where(t=>favorites.IsTrackFavorite(t.Path));if(view=="tracks")result=FavoriteStore.FilterRating(result,(RatingFilter.SelectedItem as RatingFilterChoice)?.Stars);
    var selected=(Tracks.SelectedItem as Track)?.Path;var rows=result.ToList();AlbumDiscs.Bind(Tracks,rows,albumSongs!=null&&AlbumDiscs.Multiple(albumSongs));if(selected!=null)Tracks.SelectedItem=rows.FirstOrDefault(t=>t.Path==selected);
    if(hero)foreach(var t in rows){if(InterfaceSettings.Current.ShowWaveforms)waveforms?.Enqueue(t,true);bitrates?.Enqueue(t);}
-   PageTitle.Text=favoriteTracks?L.T("Favoriler"):view=="queue"?L.T("Çalma kuyruğu"):view=="album"?library.FirstOrDefault(t=>t.AlbumKey==albumKey)?.Album??L.T("Albüm"):view=="playlist"?CurrentPlaylist?.Name??L.T("Çalma listesi"):L.T("Tüm parçalar");SectionTitle.Text=view=="queue"?L.T($"{queue.Count} parça sırada"):"";
+   PageTitle.Text=favoriteTracks?L.T("Favoriler"):view=="queue"?L.T("Çalma kuyruğu"):view=="album"?library.FirstOrDefault(t=>t.AlbumKey==albumKey)?.Album??L.T("Albüm"):view=="playlist"?CurrentPlaylist?.Name??L.T("Çalma listesi"):L.T("Tüm parçalar");SectionTitle.Text=view=="queue"?QueueHeading():"";
+   if(view=="browse"){RenderBrowse();LibraryStats.Text=(browseTab=="folder"?browseValue+" · ":"")+L.T($"{rows.Count:N0} parça · {rows.Select(t=>t.AlbumKey).Distinct().Count():N0} albüm · {TimeSpan.FromSeconds(rows.Sum(t=>t.Seconds)).TotalHours:0.#} saat müzik");}
    if(favoriteTracks&&rows.Count==0)ShowFavoritesEmpty(query.Length>0?L.T("Parça bulunamadı."):L.T("Henüz favori parça yok."),L.T("Bir parçanın yanındaki kalbe tıklayarak veya sağ tık menüsünden favorilerine ekleyebilirsin."));
    if(view=="tracks"&&rows.Count==0&&library.Count>0)ShowFavoritesEmpty(L.T("Eşleşen parça yok."),L.T("Aramanı veya yıldız filtresini değiştirebilirsin."));
    if(view=="playlist"&&rows.Count==0){CollectionEmpty.Visibility=Visibility.Visible;EmptyPlaylistCreate.Visibility=Visibility.Collapsed;CollectionEmptyTitle.Text=L.T("Bu liste müziğini bekliyor.");CollectionEmptyHint.Text=L.T("Albümlerde veya tüm parçalarda bir parçaya sağ tıkla; “Çalma listesine ekle” menüsünden bu listeyi seç.");}
@@ -97,10 +105,10 @@ public partial class MainWindow : Window
  }
  void UpdateHeroLayout()
  {
-  var ui=InterfaceSettings.Current;double width=MainContent.ActualWidth+MainContent.Margin.Left+MainContent.Margin.Right,cover=Math.Clamp(width*.32,206,ui.CoverMaximum);AlbumCoverBox.Width=AlbumCoverBox.Height=cover;AlbumHero.MinHeight=cover+52;AlbumCoverColumn.Width=new GridLength(cover+12);
+  var ui=InterfaceSettings.Current;double width=MainContent.ActualWidth+MainContent.Margin.Left+MainContent.Margin.Right,cover=Math.Clamp(width*.32,206,ui.CoverMaximum);double padding=AlbumHero.Padding.Top+AlbumHero.Padding.Bottom;AlbumCoverBox.Width=AlbumCoverBox.Height=cover;AlbumHero.MinHeight=cover+padding;AlbumCoverColumn.Width=new GridLength(cover+12);
   // Keep album actions below the text when the extra favorite button would squeeze it.
   bool compact=view=="album"&&width<850;
-  double reserve=compact?(ui.AlbumButtonHeight*(ui.ShowAlbumQuality?2:1)+(ui.ShowAlbumQuality?10:0)+16):0;double heroHeight=compact?Math.Max(cover,Math.Max(286,150+reserve)):cover;AlbumHero.MinHeight=heroHeight+52;
+  double reserve=compact?(ui.AlbumActionHeight*(ui.ShowAlbumQuality?2:1)+(ui.ShowAlbumQuality?10:0)+16):0;double heroHeight=compact?Math.Max(cover,Math.Max(286,150+reserve)):cover;AlbumHero.MinHeight=heroHeight+padding;
   AlbumCoverBox.VerticalAlignment=compact?VerticalAlignment.Center:VerticalAlignment.Bottom;
   Grid.SetColumn(HeroTools,compact?1:2);HeroTools.Margin=new Thickness(compact?22:20,0,0,0);
   HeroText.Margin=new Thickness(22,0,0,reserve);HeroText.Height=heroHeight-reserve;
@@ -154,7 +162,16 @@ public partial class MainWindow : Window
    token.ThrowIfCancellationRequested();
    Status.Text=L.T($"Tarama tamamlandı · {added} yeni/güncel parça · {errors.Count} uyarı");
   }catch(OperationCanceledException){if(!closed)Status.Text=L.T($"Tarama durduruldu · {added} parça kaydedildi.");}catch(Exception ex){if(!closed)Status.Text=L.T("Tarama hatası: ")+ex.Message;}
-  finally{scanCts.Dispose();scanCts=null;if(!closed){if(errors.Count>0)File.WriteAllLines(System.IO.Path.Combine(Paths.Data,"scan-errors.txt"),errors);UpdateLibraryScanState();RefreshView();}}
+  finally
+  {
+   scanCts.Dispose();scanCts=null;
+   if(!closed)
+   {
+    // The warning log is optional; a locked or full data drive must not end the scan with an unhandled error.
+    if(errors.Count>0)try{File.WriteAllLines(System.IO.Path.Combine(Paths.Data,"scan-errors.txt"),errors);}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){}
+    UpdateLibraryScanState();RefreshView();
+   }
+  }
  }
  void Track_Selected(object s,SelectionChangedEventArgs e)
  {
@@ -187,7 +204,7 @@ public partial class MainWindow : Window
  async void Track_KeyDown(object s,KeyEventArgs e){if(IsArtistLinkSource(e.OriginalSource))return;if(e.Key==Key.Enter&&Tracks.SelectedItem is Track t){await StartFromView(t);e.Handled=true;}else if(e.Key==Key.Delete&&view=="queue"){RemoveQueueSelection();e.Handled=true;}}
  async Task StartFromView(Track t)
  {
-  if(view!="queue"){RememberQueue();queue.Clear();queue.AddRange(Tracks.Items.OfType<Track>());}queueIndex=queue.IndexOf(t);order.Reset(queue.Count,queueIndex);await PlayTrack(t);
+  if(view!="queue"){RememberQueue();StopRadio();queue.Clear();queue.AddRange(Tracks.Items.OfType<Track>());}queueIndex=queue.IndexOf(t);order.Reset(queue.Count,queueIndex);await PlayTrack(t);
  }
  async Task PlayTrack(Track t,TimeSpan? startPosition=null,bool startPaused=false,bool continueListening=false)
  {
@@ -195,7 +212,11 @@ public partial class MainWindow : Window
   try{Status.Text=L.T("Ses çözümleniyor · ")+t.Title;SetSignal(L.T("Decoder çalışıyor…"));
    await Task.Yield();request.Token.ThrowIfCancellationRequested();
    string? wav=null;
-   if(t.IsDsd){preferences.RequireDop(device);request.Token.ThrowIfCancellationRequested();audio.PlayDop(t.Path,device,preferences,startPosition);}
+   if(t.IsDsd)
+   {
+    if(preferences.NativeDsd(device)){request.Token.ThrowIfCancellationRequested();audio.PlayNativeDsd(t.Path,device!,preferences,startPosition);}
+    else{preferences.RequireDop(device);request.Token.ThrowIfCancellationRequested();audio.PlayDop(t.Path,device,preferences,startPosition);}
+   }
    else
    {
     request.Token.ThrowIfCancellationRequested();if(closed)return;
@@ -215,19 +236,20 @@ public partial class MainWindow : Window
  async void Shuffle_Click(object s,RoutedEventArgs e)=>await ToggleShuffle();
  async Task ToggleShuffle(){order.SetShuffle(!order.Shuffle,queue.Count,queueIndex);UpdateAccentControls();ShuffleButton.ToolTip=L.T("Karışık çalma: ")+(order.Shuffle?L.T("açık"):L.T("kapalı"));await RebuildPlaybackPlan();SaveSession(false);}
  async void Repeat_Click(object s,RoutedEventArgs e)=>await CycleRepeat();
- async Task CycleRepeat(){order.Repeat=(RepeatMode)(((int)order.Repeat+1)%3);UpdateAccentControls();RepeatOne.Visibility=order.Repeat==RepeatMode.One?Visibility.Visible:Visibility.Collapsed;RepeatButton.ToolTip="Tekrar: "+(order.Repeat==RepeatMode.Off?L.T("kapalı"):order.Repeat==RepeatMode.All?L.T("tüm kuyruk"):L.T("tek parça"));await RebuildPlaybackPlan();SaveSession(false);}
+ async Task CycleRepeat(){order.Repeat=(RepeatMode)(((int)order.Repeat+1)%3);UpdateAccentControls();RepeatOne.Visibility=order.Repeat==RepeatMode.One?Visibility.Visible:Visibility.Collapsed;RepeatButton.ToolTip=L.T("Tekrar: ")+(order.Repeat==RepeatMode.Off?L.T("kapalı"):order.Repeat==RepeatMode.All?L.T("tüm kuyruk"):L.T("tek parça"));await RebuildPlaybackPlan();SaveSession(false);}
  void RenderAlbum()
  {
   var songs=library.Where(t=>t.AlbumKey==albumKey).ToList();if(songs.Count==0)return;var first=songs[0];HeroKind.Text=L.T("ALBÜM");AlbumName.Text=first.Album;HeroFallback.Visibility=Visibility.Visible;AlbumCoverBox.SetResourceReference(Border.BackgroundProperty,"Surface");
   string year=first.Fields.FirstOrDefault(f=>f.Key.EndsWith("/ DATE",StringComparison.OrdinalIgnoreCase)||f.Key.EndsWith("/ YEAR",StringComparison.OrdinalIgnoreCase))?.Value??"";if(year.Length>4)year=year[..4];
   var duration=TimeSpan.FromSeconds(songs.Sum(t=>t.Seconds));AlbumSummary.AllowedNames=ArtistCatalog.ProfileNames(library);AlbumSummary.Names=first.AlbumArtist;AlbumSummary.Suffix=(year.Length>0?" · "+year:"")+L.T($" · {songs.Count} parça · ")+(duration.TotalHours>=1?L.T($"{(int)duration.TotalHours} sa. "):"")+L.T($"{duration.Minutes} dk.");
-  var quality=AlbumAudioInfo.From(songs);AlbumQualityText.Text=quality.Text;AlbumQualityBadge.ToolTip=quality.Details;
+  var quality=AlbumAudioInfo.From(songs);var tier=QualityTiers.Of(songs);AlbumQualityText.Text=quality.Text;ApplyQualityPlate(tier);AlbumQualityBadge.ToolTip=tier==QualityTier.None?quality.Details:QualityTiers.Description(tier)+"\n\n"+quality.Details;
   var cover=songs.Select(t=>t.Cover).FirstOrDefault(File.Exists);if(renderedAlbum==albumKey+cover){HeroFallback.Visibility=AlbumArtwork.Source!=null?Visibility.Collapsed:Visibility.Visible;return;}renderedAlbum=albumKey+cover;AlbumArtwork.Source=CoverImage(cover);
   AlbumHero.Background=Brushes.Transparent;HeroFallback.Visibility=AlbumArtwork.Source!=null?Visibility.Collapsed:Visibility.Visible;
  }
  async void AlbumPlay_Click(object s,RoutedEventArgs e){if(Tracks.ItemsSource is IEnumerable<Track> tracks){var songs=tracks.ToList();if(songs.Count>0)await StartFromView(songs[order.Shuffle?Random.Shared.Next(songs.Count):0]);}}
  void AlbumEnqueue_Click(object s,RoutedEventArgs e){if(Tracks.ItemsSource is IEnumerable<Track> tracks){EnqueueTracks(tracks,false);}}
- void ClearQueue_Click(object s,RoutedEventArgs e){ChangeQueue(queue.Clear);Status.Text=L.T("Kuyruk temizlendi.");}
+ void AlbumPlayNext_Click(object s,RoutedEventArgs e){if(Tracks.ItemsSource is IEnumerable<Track> tracks){EnqueueTracks(tracks,true);}}
+ void ClearQueue_Click(object s,RoutedEventArgs e){StopRadio();ChangeQueue(queue.Clear);Status.Text=L.T("Kuyruk temizlendi.");}
  void Seek_Down(object s,MouseButtonEventArgs e){if(now!=null&&(audio.IsPlaying||audio.IsPaused||resumePrepared)){dragging=true;Seek.CaptureMouse();MoveSeek(e.GetPosition(Seek).X);}e.Handled=true;}
  void Seek_Up(object s,MouseButtonEventArgs e){if(dragging){MoveSeek(e.GetPosition(Seek).X);CommitSeek();dragging=false;Seek.ReleaseMouseCapture();e.Handled=true;}}
 }

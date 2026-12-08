@@ -57,7 +57,7 @@ public static class PageBackdropTests
    bool TranslucentSurfaces()=>modules.All(m=>{var module=Field<Border>(window,m.Item1);var c=((SolidColorBrush)module.Background).Color;var original=((SolidColorBrush)Application.Current.Resources[m.Item2]).Color;return c.A==m.Item3&&c.R==original.R&&c.G==original.G&&c.B==original.B&&module.Opacity==1;});
    Check(!Themes.Appearance.ModuleTransparency&&OrdinarySurfaces(),"Existing installations keep ordinary module surfaces by default");
    SettingsSection Appearance()=>(SettingsSection)typeof(MainWindow).GetMethod("BuildAppearanceSettings",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[new Window(),(Action<bool>)(_=>{})])!;
-   CheckBox Switch(SettingsSection section)=>Nodes(section.View).OfType<CheckBox>().Single(c=>Equals(c.Content,L.T("Modül saydamlığı")));
+   CheckBox Switch(SettingsSection section)=>Nodes(section.View).OfType<CheckBox>().Single(c=>System.Windows.Automation.AutomationProperties.GetName(c)==L.T("Modül saydamlığı"));
    var appearance=Appearance();var toggle=Switch(appearance);toggle.IsChecked=true;
    Check(Themes.Appearance.ModuleTransparency&&TranslucentSurfaces(),"The real appearance switch previews high-opacity tinted surfaces without reducing content opacity");
    foreach(var theme in Themes.Choices){Themes.Apply(theme.Id);Check(TranslucentSurfaces(),"Module translucency follows theme and keeps separate surface colors: "+theme.Id);}

@@ -145,7 +145,7 @@ public partial class MainWindow
  async Task PlaySearchTrack(Track track)
  {
   CloseSearchResults();
-  RememberQueue();queue.Clear();queue.AddRange(searchTrackMatches);queueIndex=queue.IndexOf(track);order.Reset(queue.Count,queueIndex);
+  RememberQueue();StopRadio();queue.Clear();queue.AddRange(searchTrackMatches);queueIndex=queue.IndexOf(track);order.Reset(queue.Count,queueIndex);
   await PlayTrack(track);SyncPlaybackVisuals();UpdateDesktopPlayback();if(view=="queue")RefreshView();
  }
  IEnumerable<Button> SearchResultRows()=>searchResultsList.Children.OfType<Button>();

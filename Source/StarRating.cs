@@ -1,5 +1,8 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -16,8 +19,11 @@ public sealed class StarRating : FrameworkElement
  int preview=-1;
  static StarRating(){star.Freeze();}
  public StarRating(){Focusable=true;Cursor=Cursors.Hand;Height=22;Width=92;UpdateDescription();MouseLeave+=(_,_)=>{preview=-1;InvalidateVisual();};GotKeyboardFocus+=(_,_)=>InvalidateVisual();LostKeyboardFocus+=(_,_)=>InvalidateVisual();}
- static void ValueChanged(DependencyObject sender,DependencyPropertyChangedEventArgs e)=>((StarRating)sender).UpdateDescription();
- void UpdateDescription(){ToolTip=Value==0?L.T("Yıldız ver · Aynı yıldıza tekrar tıklayarak kaldır"):L.T($"{Value}/5 yıldız · Aynı yıldıza tekrar tıklayarak kaldır");System.Windows.Automation.AutomationProperties.SetName(this,L.T($"Parça yıldızı: {Value}/5"));}
+ static void ValueChanged(DependencyObject sender,DependencyPropertyChangedEventArgs e){var rating=(StarRating)sender;rating.UpdateDescription();(UIElementAutomationPeer.FromElement(rating) as StarRatingAutomationPeer)?.Changed((int)e.OldValue,(int)e.NewValue);}
+ void UpdateDescription(){ToolTip=Value==0?L.T("Yıldız ver · Aynı yıldıza tekrar tıklayarak kaldır"):L.T($"{Value}/5 yıldız · Aynı yıldıza tekrar tıklayarak kaldır");AutomationProperties.SetName(this,L.T("Parça yıldızı"));AutomationProperties.SetItemStatus(this,L.F("{0}/5 yıldız",Value));}
+ // Screen readers see the stars as a 0-5 slider: they announce the value and
+ // can set it, which goes through the same rating request as a click.
+ protected override AutomationPeer OnCreateAutomationPeer()=>new StarRatingAutomationPeer(this);
  public static int RatingAt(double x,double width)=>Math.Clamp((int)(x/Math.Max(1,width)*5)+1,1,5);
  protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);int value=RatingAt(e.GetPosition(this).X,ActualWidth);if(preview!=value){preview=value;InvalidateVisual();}}
  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -43,4 +49,24 @@ public sealed class StarRating : FrameworkElement
   }
   if(IsKeyboardFocused)drawing.DrawRoundedRectangle(null,new Pen(muted,1),new Rect(.5,.5,Math.Max(0,ActualWidth-1),Math.Max(0,ActualHeight-1)),4,4);
  }
+}
+public sealed class StarRatingAutomationPeer(StarRating owner):FrameworkElementAutomationPeer(owner),IRangeValueProvider
+{
+ protected override AutomationControlType GetAutomationControlTypeCore()=>AutomationControlType.Slider;
+ protected override string GetClassNameCore()=>nameof(StarRating);
+ protected override bool IsKeyboardFocusableCore()=>true;
+ public override object GetPattern(PatternInterface pattern)=>pattern==PatternInterface.RangeValue?this:base.GetPattern(pattern);
+ public double Value=>owner.Value;
+ public double Minimum=>0;
+ public double Maximum=>5;
+ public double SmallChange=>1;
+ public double LargeChange=>1;
+ public bool IsReadOnly=>!owner.IsEnabled;
+ public void SetValue(double value)
+ {
+  if(!owner.IsEnabled)throw new ElementNotEnabledException();
+  if(value<0||value>5)throw new ArgumentOutOfRangeException(nameof(value));
+  owner.RaiseEvent(new RatingRequestedEventArgs((int)Math.Round(value)));
+ }
+ internal void Changed(int before,int after)=>RaisePropertyChangedEvent(RangeValuePatternIdentifiers.ValueProperty,(double)before,(double)after);
 }

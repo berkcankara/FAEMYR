@@ -17,7 +17,15 @@ public sealed class InnerAccentBorder : Border
  protected override void OnRender(DrawingContext drawing)
  {
   if(PlainPresentation)return;
-  if(ActualWidth<4||ActualHeight<4||Background is not SolidColorBrush surface||GlowBrush is not SolidColorBrush glow||BorderBrush is not SolidColorBrush rim){base.OnRender(drawing);return;}
+  var image=SurfaceImage();if(image==null){base.OnRender(drawing);return;}
+  drawing.DrawImage(image,new Rect(RenderSize));
+ }
+ // The rendered card surface, also used by the fullscreen glass layer to
+ // crossfade from the regular card while this border is plain. Null when the
+ // brushes are not solid colors; the regular Border rendering applies then.
+ public BitmapSource? SurfaceImage()
+ {
+  if(ActualWidth<4||ActualHeight<4||Background is not SolidColorBrush surface||GlowBrush is not SolidColorBrush glow||BorderBrush is not SolidColorBrush rim)return null;
   var dpi=VisualTreeHelper.GetDpi(this);var key=(ActualWidth,ActualHeight,dpi.DpiScaleX,dpi.DpiScaleY,CornerRadius.TopLeft,surface.Color,surface.Opacity,glow.Color,glow.Opacity,rim.Color,rim.Opacity);
   if(cachedImage==null||!Equals(cachedKey,key))
   {
@@ -45,6 +53,6 @@ public sealed class InnerAccentBorder : Border
    }
    cachedImage=BitmapSource.Create(width,height,96*sx,96*sy,PixelFormats.Pbgra32,null,pixels,width*4);cachedImage.Freeze();cachedKey=key;
   }
-  drawing.DrawImage(cachedImage,new Rect(RenderSize));
+  return cachedImage;
  }
 }

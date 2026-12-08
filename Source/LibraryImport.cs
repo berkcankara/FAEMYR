@@ -10,6 +10,8 @@ public partial class MainWindow
  void ApplyImportedTracks(string input,List<Track> tracks)
  {
   if(tracks.Count==0)return;
+  // App-only tag edits are laid over the values read from the file.
+  foreach(var track in tracks)TagOverrides.Apply(track);
   var affected=tracks.Select(t=>(t.AlbumArtist,t.Album)).ToHashSet();
   void RemoveOld(Track old,bool delete)
   {

@@ -9,22 +9,35 @@ public partial class MainWindow
  ItemsControl? libraryRoots;
  FrameworkElement BuildLibrarySettings()
  {
-  var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-  var content=new StackPanel{Margin=new Thickness(0,0,12,0)};scroll.Content=content;
-  content.Children.Add(new TextBlock{Text=L.T("Müzik arşivi"),FontSize=24,FontWeight=FontWeights.Bold});
-  var intro=new TextBlock{Text=L.T("Müzik klasörlerini ekle veya mevcut arşivini yeniden tara. Bu bölümdeki işlemler hemen uygulanır."),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,9,0,24)};
-  intro.SetResourceReference(TextBlock.ForegroundProperty,"Muted");content.Children.Add(intro);
-  var actions=new WrapPanel{Margin=new Thickness(0,0,0,16)};content.Children.Add(actions);
-  libraryAddFolder=new Button{Content=L.T("＋ Klasör ekle"),Height=44,Margin=new Thickness(0,0,10,10)};
-  libraryAddFolder.SetResourceReference(Control.BackgroundProperty,"Accent");libraryAddFolder.SetResourceReference(Control.ForegroundProperty,"OnAccent");libraryAddFolder.Click+=AddFolder_Click;actions.Children.Add(libraryAddFolder);
-  libraryRescan=new Button{Content=L.T("Arşivi yenile"),Height=44,Margin=new Thickness(0,0,10,10)};libraryRescan.Click+=Rescan_Click;actions.Children.Add(libraryRescan);
-  var health=new Button{Content=L.T("Arşiv sağlığı…"),Height=44,Margin=new Thickness(0,0,10,10)};health.Click+=LibraryHealth_Click;actions.Children.Add(health);
-  libraryCancelScan=new Button{Content=L.T("Taramayı durdur"),Height=44,Margin=new Thickness(0,0,0,10)};libraryCancelScan.Click+=CancelScan_Click;actions.Children.Add(libraryCancelScan);
-  var status=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=13,Margin=new Thickness(0,0,0,24)};
-  status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");status.SetBinding(TextBlock.TextProperty,new Binding(nameof(TextBlock.Text)){Source=Status});content.Children.Add(status);
-  content.Children.Add(new TextBlock{Text=L.T("Eklenen klasörler"),FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,12)});
-  libraryRoots=new ItemsControl();var template=new DataTemplate();var path=new FrameworkElementFactory(typeof(TextBlock));path.SetBinding(TextBlock.TextProperty,new Binding());path.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);path.SetValue(MarginProperty,new Thickness(0,0,0,12));template.VisualTree=path;libraryRoots.ItemTemplate=template;content.Children.Add(libraryRoots);
-  RefreshLibraryRoots();UpdateLibraryScanState();return scroll;
+  var content=new StackPanel();
+  var folders=new SettingsGroup("library",L.T("Klasörler"),key:"folders");content.Children.Add(folders);
+  libraryAddFolder=new Button{Content=L.T("＋ Klasör ekle")};
+  libraryAddFolder.SetResourceReference(Control.BackgroundProperty,"Accent");libraryAddFolder.SetResourceReference(Control.ForegroundProperty,"OnAccent");libraryAddFolder.Click+=AddFolder_Click;
+  libraryRescan=new Button{Content=L.T("Arşivi yenile")};libraryRescan.Click+=Rescan_Click;
+  var health=new Button{Content=L.T("Arşiv sağlığı…")};health.Click+=LibraryHealth_Click;
+  libraryCancelScan=new Button{Content=L.T("Taramayı durdur")};libraryCancelScan.Click+=CancelScan_Click;
+  var status=SettingsKit.Note();status.Margin=new Thickness(0,10,0,0);status.SetBinding(TextBlock.TextProperty,new Binding(nameof(TextBlock.Text)){Source=Status});
+  folders.Row(L.T("Müzik klasörleri"),L.T("Faemyr bu klasörlerdeki müzikleri tarar ve değişiklikleri izler. Bu işlemler hemen uygulanır."),SettingsKit.Stack(SettingsKit.Buttons(libraryAddFolder,libraryRescan,health,libraryCancelScan),status),below:true);
+  libraryRoots=new ItemsControl();var template=new DataTemplate();var path=new FrameworkElementFactory(typeof(TextBlock));path.SetBinding(TextBlock.TextProperty,new Binding());path.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);path.SetValue(TextBlock.FontSizeProperty,13.0);path.SetValue(MarginProperty,new Thickness(0,0,0,8));template.VisualTree=path;libraryRoots.ItemTemplate=template;
+  folders.Row(L.T("Eklenen klasörler"),"",libraryRoots,below:true);
+  foreach(var group in SettingsKit.TakeGroups(BuildTagSettings()))content.Children.Add(group);
+  RefreshLibraryRoots();UpdateLibraryScanState();return content;
+ }
+ FrameworkElement BuildTagSettings()
+ {
+  var group=new SettingsGroup("library",L.T("Etiketler"),key:"tags");
+  var appOnly=SettingsKit.Switch(TagPreferences.AppOnly);
+  System.Windows.Automation.AutomationProperties.SetAutomationId(appOnly,"TagAppOnlySetting");System.Windows.Automation.AutomationProperties.SetName(appOnly,L.T("Etiketleri yalnızca Faemyr'de değiştir (müzik dosyalarına yazma)"));
+  group.Row(L.T("Etiketleri yalnızca Faemyr'de değiştir"),L.T("Açıkken müzik dosyaların hiç değişmez; düzenlemeler Faemyr'in arşivinde tutulur."),appOnly,L.T("Açıkken (varsayılan) etiket düzenleyicideki ve kapak aramasındaki her değişiklik yalnızca Faemyr'in arşivinde tutulur; müzik dosyaların hiç değişmez ve bu değişiklikler başka uygulamalarda görünmez. Kapatırsan etiket düzenleyicideki “Müzik dosyalarına yaz” anahtarı kullanılabilir olur; dosyaya yazmayı yine her düzenlemede ayrıca seçmen gerekir. FLAC, MP3, M4A ve WavPack dosyalarına yazılabilir."));
+  var status=SettingsKit.Note();
+  void Count()=>status.Text=TagOverrides.Count==0?L.T("Yalnızca Faemyr'de geçerli bir etiket değişikliği yok."):L.F("{0:N0} parçada yalnızca Faemyr'de geçerli etiket değişikliği var.",TagOverrides.Count);Count();
+  void Save(bool value){try{new TagEditingPreferences{AppOnly=value}.Save(Paths.Data);}catch(Exception ex)when(ex is System.IO.IOException or UnauthorizedAccessException){Status.Text=L.T("Etiket ayarı kaydedilemedi: ")+ex.Message;}}
+  appOnly.Checked+=(_,_)=>Save(true);appOnly.Unchecked+=(_,_)=>Save(false);
+  var history=new Button{Content=L.T("Etiket geçmişi…")};System.Windows.Automation.AutomationProperties.SetAutomationId(history,"TagHistoryOpen");
+  history.Click+=(_,_)=>{ShowTagHistory(settingsWindow);Count();};
+  // The count of app-only changes sits under the row's name as its summary.
+  var row=group.Row(L.T("Etiket geçmişi"),"",history);status.Margin=new Thickness(0,3,0,0);row.AddStatus(status);
+  var holder=new StackPanel();holder.Children.Add(group);return holder;
  }
  void RefreshLibraryRoots(){if(libraryRoots!=null)libraryRoots.ItemsSource=store.Roots();}
  void UpdateLibraryScanState()

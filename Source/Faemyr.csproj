@@ -2,9 +2,19 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
-    <UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF><Nullable>enable</Nullable><AllowUnsafeBlocks>true</AllowUnsafeBlocks><ImplicitUsings>enable</ImplicitUsings>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier><AssemblyName>Faemyr</AssemblyName><RootNamespace>Faemyr</RootNamespace>
-    <Version>0.10.54</Version><Product>Faemyr</Product><Title>Faemyr</Title><ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>Assets\Faemyr.ico</ApplicationIcon>
+    <Version>0.10.55</Version><Product>Faemyr</Product><Title>Faemyr</Title><Authors>Berkcan Kara</Authors><Copyright>© 2026 Berkcan Kara. All rights reserved.</Copyright><ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>Assets\Faemyr.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="NAudio" Version="2.2.1"/><PackageReference Include="TagLibSharp" Version="2.3.0"/><PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11"/></ItemGroup>
-<ItemGroup><EmbeddedResource Include="Assets\Icons\*.svg" /><EmbeddedResource Include="Assets\en.json" /><Resource Include="Assets\Faemyr.ico" /><Content Include="..\Icon\Faemyr.ico" Link="Faemyr-brand-v2.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup></Project>
+<ItemGroup><EmbeddedResource Include="Assets\Icons\*.svg" /><EmbeddedResource Include="Assets\en.json" /><Resource Include="Assets\Faemyr.ico" /><Content Include="..\Icon\Faemyr.ico" Link="Faemyr-brand-v2.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <!-- Last.fm API key and secret of this build ({"apiKey":"…","secret":"…"}). The file is
+       local and ignored by Git; without it the Last.fm connection is unavailable. -->
+  <ItemGroup Condition="Exists('Secrets\lastfm-api.json')"><EmbeddedResource Include="Secrets\lastfm-api.json" LogicalName="Faemyr.LastFmApi" /></ItemGroup>
+  <!-- Licence and third-party notices travel with every build. licenses/sources holds
+       the corresponding source archives; they are local files, not part of Git. -->
+  <ItemGroup>
+    <None Include="..\LICENSE.md" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\licenses\**\*" Link="licenses\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup></Project>

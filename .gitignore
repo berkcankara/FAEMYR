@@ -28,6 +28,7 @@
 *.pfx
 *.p12
 *.key
+/Source/Secrets/
 
 # Release assets belong in GitHub Releases, not in the source history
 *.zip
@@ -35,6 +36,8 @@
 *.msi
 *.msix
 /.artifacts/
+# Third-party corresponding-source archives ship in the packages, not in Git
+/licenses/sources/
 
 # Local development notes are retained on this computer
 /OKU-BENI.md

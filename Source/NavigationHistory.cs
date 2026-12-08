@@ -5,14 +5,14 @@ using System.Windows.Threading;
 namespace Faemyr;
 public partial class MainWindow
 {
- sealed record NavigationPlace(string View,string Album,string Artist,string Playlist,string Tab,string Query)
+ sealed record NavigationPlace(string View,string Album,string Artist,string Playlist,string Tab,string Query,string BrowseTab="",string BrowseValue="",string BrowseName="",bool BrowseTracks=false)
  {
   public double Vertical,Horizontal;public string? Selection;
-  public string Key=>View+"\n"+(View=="album"?Album:View=="artist"?Artist:View=="playlist"?Playlist:View=="favorites"?Tab:"");
+  public string Key=>View+"\n"+(View=="album"?Album:View=="artist"?Artist:View=="playlist"?Playlist:View=="favorites"?Tab:View=="browse"?BrowseTab+"\u001f"+BrowseValue+"\u001f"+BrowseTracks:"");
  }
  readonly List<NavigationPlace> navigationHistory=[];
  NavigationPlace? navigationPlace;ScrollViewer? navigationScroll;bool navigatingBack;
- NavigationPlace CurrentNavigationPlace()=>new(view,albumKey,artistName,playlistId,favoritesTab,Search.Text);
+ NavigationPlace CurrentNavigationPlace()=>new(view,albumKey,artistName,playlistId,favoritesTab,Search.Text,browseTab,browseValue,browseName,browseTracks);
  void RecordNavigation()
  {
   var next=CurrentNavigationPlace();
@@ -32,7 +32,7 @@ public partial class MainWindow
   navigatingBack=true;
   try
   {
-   view=previous.View;albumKey=previous.Album;artistName=previous.Artist;playlistId=previous.Playlist;favoritesTab=previous.Tab;
+   view=previous.View;albumKey=previous.Album;artistName=previous.Artist;playlistId=previous.Playlist;favoritesTab=previous.Tab;if(view=="browse"){browseTab=previous.BrowseTab.Length>0?previous.BrowseTab:"genre";browseValue=previous.BrowseValue;browseName=previous.BrowseName;browseTracks=previous.BrowseTracks;}
    if(view=="album"&&!library.Any(t=>t.AlbumKey==albumKey))view="albums";
    if(view=="artist"&&!ArtistCatalog.ProfileNames(library).Contains(artistName))view="artists";
    if(view=="playlist"&&CurrentPlaylist==null)view="playlists";

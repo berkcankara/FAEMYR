@@ -10,6 +10,7 @@ using NAudio.Wave;
 namespace Faemyr;
 public static class AutomaticAudioTests
 {
+ static IEnumerable<DependencyObject> Nodes(DependencyObject node){yield return node;foreach(var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>())foreach(var nested in Nodes(child))yield return nested;}
  public static async Task Run(string directory)
  {
   Directory.CreateDirectory(directory);var checks=new List<object>();var hardware=new List<object>();
@@ -76,9 +77,9 @@ public static class AutomaticAudioTests
   {
    window.Show();for(int i=0;i<400&&!(bool)typeof(MainWindow).GetField("libraryReady",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(window)!;i++)await Task.Delay(10);
    SettingsSection Build()=>(SettingsSection)typeof(MainWindow).GetMethod("BuildAudioSettings",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[window])!;
-   var section=Build();var panel=(StackPanel)((ScrollViewer)section.View).Content;var auto=panel.Children.OfType<CheckBox>().Single(c=>AutomationProperties.GetName(c)=="Otomatik ses çıkışı");var exclusive=panel.Children.OfType<CheckBox>().Single(c=>Equals(c.Content,"Manuel · WASAPI Exclusive"));var limit=panel.Children.OfType<ComboBox>().Single(c=>AutomationProperties.GetName(c)=="PCM örnekleme sınırı");
+   var section=Build();var panel=Nodes(section.View).ToList();var auto=panel.OfType<CheckBox>().Single(c=>AutomationProperties.GetName(c)=="Otomatik ses çıkışı");var exclusive=panel.OfType<CheckBox>().Single(c=>AutomationProperties.GetName(c)=="Manuel · WASAPI Exclusive");var limit=panel.OfType<ComboBox>().Single(c=>AutomationProperties.GetName(c)=="PCM örnekleme sınırı");
    check(auto.IsChecked==true&&!exclusive.IsEnabled&&!limit.IsEnabled&&limit.SelectedIndex==1,"Settings open in automatic mode and preserve disabled manual ceiling");auto.IsChecked=false;check(exclusive.IsEnabled&&limit.IsEnabled&&exclusive.IsChecked==true,"Turning automatic off exposes preserved manual controls");section.Save();check(!AudioPreferences.Load(Path.Combine(Paths.Data,"audio-settings.json")).AutomaticOutput,"Settings manual choice persists");
-   section=Build();panel=(StackPanel)((ScrollViewer)section.View).Content;auto=panel.Children.OfType<CheckBox>().Single(c=>AutomationProperties.GetName(c)=="Otomatik ses çıkışı");auto.IsChecked=true;section.Cancel();check(!AudioPreferences.Load(Path.Combine(Paths.Data,"audio-settings.json")).AutomaticOutput,"Uncommitted draft does not alter saved mode");section.Save();var saved=AudioPreferences.Load(Path.Combine(Paths.Data,"audio-settings.json"));check(saved.AutomaticOutput&&saved.Exclusive&&saved.PcmRateLimits.Values.Contains(96000),"Saving automatic retains manual mode and per-device limit");
+   section=Build();panel=Nodes(section.View).ToList();auto=panel.OfType<CheckBox>().Single(c=>AutomationProperties.GetName(c)=="Otomatik ses çıkışı");auto.IsChecked=true;section.Cancel();check(!AudioPreferences.Load(Path.Combine(Paths.Data,"audio-settings.json")).AutomaticOutput,"Uncommitted draft does not alter saved mode");section.Save();var saved=AudioPreferences.Load(Path.Combine(Paths.Data,"audio-settings.json"));check(saved.AutomaticOutput&&saved.Exclusive&&saved.PcmRateLimits.Values.Contains(96000),"Saving automatic retains manual mode and per-device limit");
   }
   finally{window.Close();}
  }

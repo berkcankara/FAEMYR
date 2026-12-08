@@ -73,25 +73,23 @@ public static class DsdContainer
   return new(rate,channels,checked(dataLength/channels*8),dataStart,dataLength,0,false,false);
  }
 }
-// 24-bit little-endian DoP 1.1: chronological DSD bits occupy bits 15..0;
-// bits 23..16 contain a shared 05/FA marker, alternating once per PCM frame.
-public sealed class DopWaveStream : WaveStream
+public static class DsdBits
 {
- readonly FileStream file;readonly DsdInfo info;readonly byte[] block;long cached=-1,frame;bool marker;
- public DsdInfo Info=>info;
- public override WaveFormat WaveFormat{get;}
- public override long Length{get;}
- public override long Position{get=>frame*WaveFormat.BlockAlign;set=>frame=Math.Clamp(value/WaveFormat.BlockAlign,0,Length/WaveFormat.BlockAlign);}
- static readonly byte[] Reversed=Enumerable.Range(0,256).Select(n=>{int v=n,r=0;for(int i=0;i<8;i++){r=r*2+(v&1);v>>=1;}return (byte)r;}).ToArray();
- public DopWaveStream(string path)
+ // Bit order reversal: LSB-first DSD bytes ↔ MSB-first (chronological) bytes.
+ public static readonly byte[] Reversed=Enumerable.Range(0,256).Select(n=>{int v=n,r=0;for(int i=0;i<8;i++){r=r*2+(v&1);v>>=1;}return (byte)r;}).ToArray();
+ // DSD silence: equal ones and zeros, MSB first.
+ public const byte Idle=0x69;
+}
+// Reads chronological, MSB-first DSD bytes per channel from DSF (planar
+// blocks, either bit order) or DFF (interleaved bytes). The unused bits of a
+// partial last byte are filled with DSD silence.
+sealed class DsdChannelReader(FileStream file,DsdInfo info)
+{
+ readonly byte[] block=new byte[info.Planar?info.BlockSize*info.Channels:8192];long cached=-1;
+ public long BytesPerChannel=>(info.Samples+7)/8;
+ public byte Get(int channel,long index)
  {
-  file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.RandomAccess);
-  try{info=DsdContainer.Read(file);WaveFormat=new(info.CarrierRate,24,info.Channels);Length=checked((info.Samples+15)/16*WaveFormat.BlockAlign);block=new byte[info.Planar?info.BlockSize*info.Channels:8192];}
-  catch{file.Dispose();throw;}
- }
- byte ChannelByte(int channel,long index)
- {
-  long bytes=(info.Samples+7)/8;if(index>=bytes)return 0x69;
+  long bytes=BytesPerChannel;if(index>=bytes)return DsdBits.Idle;
   long offset=info.Planar?index/info.BlockSize*block.Length:index*info.Channels;
   long group=info.Planar?offset:offset/block.Length*block.Length;
   if(cached!=group)
@@ -99,10 +97,52 @@ public sealed class DopWaveStream : WaveStream
    file.Position=info.DataStart+group;int length=(int)Math.Min(block.Length,info.DataLength-group);if(length<=0)throw new InvalidDataException("Eksik DSD ses verisi.");file.ReadExactly(block.AsSpan(0,length));cached=group;
   }
   int position=info.Planar?channel*info.BlockSize+(int)(index%info.BlockSize):(int)(offset-group)+channel;
-  byte data=block[position];if(info.LeastBitFirst)data=Reversed[data];
-  int valid=(int)(info.Samples%8);if(valid>0&&index==bytes-1){int mask=(0xff<<(8-valid))&0xff;data=(byte)((data&mask)|(0x69&~mask));}
+  byte data=block[position];if(info.LeastBitFirst)data=DsdBits.Reversed[data];
+  int valid=(int)(info.Samples%8);if(valid>0&&index==bytes-1){int mask=(0xff<<(8-valid))&0xff;data=(byte)((data&mask)|(DsdBits.Idle&~mask));}
   return data;
  }
+}
+// Native DSD for ASIO: one byte per channel per frame, 8 chronological DSD
+// samples per byte, MSB first. The PCM-shaped header (DSD rate / 8, 8 bit) only
+// carries timing; nothing here is ever treated as PCM.
+public sealed class DsdNativeStream : WaveStream
+{
+ readonly FileStream file;readonly DsdInfo info;readonly DsdChannelReader reader;long frame;
+ public DsdInfo Info=>info;
+ public override WaveFormat WaveFormat{get;}
+ public override long Length{get;}
+ public override long Position{get=>frame*info.Channels;set=>frame=Math.Clamp(value/info.Channels,0,reader.BytesPerChannel);}
+ public DsdNativeStream(string path)
+ {
+  file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.RandomAccess);
+  try{info=DsdContainer.Read(file);reader=new(file,info);WaveFormat=new(info.Rate/8,8,info.Channels);Length=checked(reader.BytesPerChannel*info.Channels);}
+  catch{file.Dispose();throw;}
+ }
+ public override int Read(byte[] buffer,int offset,int count)
+ {
+  ArgumentOutOfRangeException.ThrowIfNegative(offset);ArgumentOutOfRangeException.ThrowIfNegative(count);if(count>buffer.Length-offset)throw new ArgumentException("DSD tamponu geçersiz.");
+  int frames=(int)Math.Min(count/info.Channels,reader.BytesPerChannel-frame),written=0;
+  for(int i=0;i<frames;i++){for(int ch=0;ch<info.Channels;ch++)buffer[offset+written++]=reader.Get(ch,frame);frame++;}
+  return written;
+ }
+ protected override void Dispose(bool disposing){if(disposing)file.Dispose();base.Dispose(disposing);}
+}
+// 24-bit little-endian DoP 1.1: chronological DSD bits occupy bits 15..0;
+// bits 23..16 contain a shared 05/FA marker, alternating once per PCM frame.
+public sealed class DopWaveStream : WaveStream
+{
+ readonly FileStream file;readonly DsdInfo info;readonly DsdChannelReader reader;long frame;bool marker;
+ public DsdInfo Info=>info;
+ public override WaveFormat WaveFormat{get;}
+ public override long Length{get;}
+ public override long Position{get=>frame*WaveFormat.BlockAlign;set=>frame=Math.Clamp(value/WaveFormat.BlockAlign,0,Length/WaveFormat.BlockAlign);}
+ public DopWaveStream(string path)
+ {
+  file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.RandomAccess);
+  try{info=DsdContainer.Read(file);reader=new(file,info);WaveFormat=new(info.CarrierRate,24,info.Channels);Length=checked((info.Samples+15)/16*WaveFormat.BlockAlign);}
+  catch{file.Dispose();throw;}
+ }
+ byte ChannelByte(int channel,long index)=>reader.Get(channel,index);
  public override int Read(byte[] buffer,int offset,int count)
  {
   ArgumentOutOfRangeException.ThrowIfNegative(offset);ArgumentOutOfRangeException.ThrowIfNegative(count);if(count>buffer.Length-offset)throw new ArgumentException("DoP tamponu geçersiz.");

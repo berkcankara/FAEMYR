@@ -33,7 +33,7 @@ public static class TopBarTests
    var search=Field<TextBox>(window,"Search");var titleBar=Field<Grid>(window,"TitleBar");var now=Field<StackPanel>(window,"TopNowPlaying");var column=Field<ColumnDefinition>(window,"DetailsColumn");var panel=Field<Border>(window,"DetailPanel");var content=Field<Grid>(window,"MainContent");
    Check(ReferenceEquals(search.Parent,Field<Grid>(window,"TopSearchHost"))&&!Field<Button>(window,"BackButton").IsEnabled,"Search lives beside the back button and the initial history is empty");
    double compactWidth=search.Width;
-   Check(Math.Abs(Bounds(search,window).Right-Bounds(Field<Border>(window,"SidebarBorder"),window).Right)<1&&Equals(search.Tag,"Bul")&&!now.IsVisible&&Field<StackPanel>(window,"TopWindowControls").Children.Count==4,"Compact search aligns with the sidebar and shows Bul beside the icon");
+   Check(Math.Abs(Bounds(search,window).Right-Bounds(Field<Border>(window,"SidebarBorder"),window).Right)<1&&Equals(search.Tag,"Bul")&&!now.IsVisible&&Field<StackPanel>(window,"TopWindowControls").Children.Cast<UIElement>().Count(c=>c.Visibility==Visibility.Visible)==4,"Compact search aligns with the sidebar and shows Bul beside the icon");
    Check(Math.Abs(column.ActualWidth-370)<2,"Initial layout preserves the user's configured panel width before the first window measurement");
    Field<Grid>(window,"TopSearchHost").RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseEnterEvent});await Task.Delay(75);
    if(SystemParameters.ClientAreaAnimation)Check(search.Width>compactWidth&&search.Width<300,"Hover expansion passes through intermediate search widths");

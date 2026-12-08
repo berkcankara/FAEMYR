@@ -26,34 +26,33 @@ public partial class MainWindow
  sealed record EqualizerRow(Grid View,CheckBox On,ComboBox Type,TextBox Frequency,TextBox Gain,TextBox Q);
  SettingsSection BuildEqualizerSettings(Window owner)
  {
-  var draft=equalizerPreferences.Copy();var stack=new StackPanel();var scroll=new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-  TextBlock Text(string text,bool heading=false){var label=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,FontSize=heading?19:12,FontWeight=heading?FontWeights.SemiBold:FontWeights.Normal,Margin=new Thickness(0,heading?18:6,0,8)};label.SetResourceReference(TextBlock.ForegroundProperty,heading?"Ink":"Muted");stack.Children.Add(label);return label;}
-  Button Action(string text,Panel host){var button=new Button{Content=text,Margin=new Thickness(0,0,8,8),Padding=new Thickness(14,8,14,8)};host.Children.Add(button);return button;}
+  var draft=equalizerPreferences.Copy();var stack=new StackPanel();
+  var main=new SettingsGroup("equalizer",L.T("Parametrik ekolayzır"),key:"eq");var cross=new SettingsGroup("equalizer",L.T("Kulaklık crossfeed'i"),key:"crossfeed");stack.Children.Add(main);stack.Children.Add(cross);
+  Button Action(string text)=>new Button{Content=text};
   bool loading=false;var apply=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(180)};
-  Text(L.T("Parametrik ekolayzır"),true);
-  var enabled=new CheckBox{Content=L.T("Ekolayzırı etkinleştir"),IsChecked=draft.Enabled,Margin=new Thickness(0,6,0,8)};enabled.SetResourceReference(Control.ForegroundProperty,"Ink");stack.Children.Add(enabled);
-  Text(L.T("Ekolayzır ses örneklerini değiştirir; açıkken çıkış bit-perfect değildir. Kapalıyken ya da tüm bantlar düzken ses hiç işlenmez. Kırpılmayı önlemek için ön kazanç gerektiği kadar otomatik düşürülür; sıkıştırma veya limiter uygulanmaz. DSD/DoP çıkışında uygulanmaz."));
-  Text(L.T("Değişiklikler çalarken hemen duyulur. Ekolayzırı açıp kapatmak çalmayı kaldığı yerden yeniden başlatır. Vazgeç önceki ayara döner."));
-  Text(L.T("Ön ayar"),true);
-  var presetRow=new WrapPanel();stack.Children.Add(presetRow);
-  var presets=new ComboBox{MinWidth=220,Margin=new Thickness(0,0,8,8)};System.Windows.Automation.AutomationProperties.SetName(presets,L.T("Ön ayar"));presetRow.Children.Add(presets);
-  var import=Action(L.T("AutoEQ / Equalizer APO dosyası içe aktar…"),presetRow);var delete=Action(L.T("Ön ayarı sil"),presetRow);
-  var saveRow=new WrapPanel();stack.Children.Add(saveRow);
-  var presetName=new TextBox{MinWidth=220,Margin=new Thickness(0,0,8,8),ToolTip=L.T("Ön ayar adı")};System.Windows.Automation.AutomationProperties.SetName(presetName,L.T("Ön ayar adı"));saveRow.Children.Add(presetName);var savePreset=Action(L.T("Ön ayarı kaydet"),saveRow);
-  Text(L.T("Ön kazanç (dB) · −30 ile 0"));
-  var preamp=new TextBox{Text=EqualizerNumber(draft.PreampDb),MaxWidth=160,HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,8)};System.Windows.Automation.AutomationProperties.SetName(preamp,L.T("Ön kazanç (dB)"));stack.Children.Add(preamp);
-  Text(L.T("Tepki eğrisi · 48 kHz"),true);
+  var enabled=SettingsKit.Switch(draft.Enabled);
+  main.Row(L.T("Ekolayzırı etkinleştir"),L.T("Açıkken ses örnekleri değişir ve çıkış bit-perfect değildir. Değişiklikler hemen duyulur."),enabled,L.T("Ekolayzır ses örneklerini değiştirir; açıkken çıkış bit-perfect değildir. Kapalıyken ya da tüm bantlar düzken ses hiç işlenmez. Kırpılmayı önlemek için ön kazanç gerektiği kadar otomatik düşürülür; sıkıştırma veya limiter uygulanmaz. DSD/DoP çıkışında uygulanmaz.")+"\n\n"+L.T("Değişiklikler çalarken hemen duyulur. Ekolayzırı açıp kapatmak çalmayı kaldığı yerden yeniden başlatır. Vazgeç önceki ayara döner."));
+  var presets=SettingsKit.Choice();presets.Margin=new Thickness(0,0,8,8);System.Windows.Automation.AutomationProperties.SetName(presets,L.T("Ön ayar"));
+  var import=Action(L.T("AutoEQ / Equalizer APO dosyası içe aktar…"));var delete=Action(L.T("Ön ayarı sil"));
+  var presetRow=SettingsKit.Buttons(import,delete);presetRow.Children.Insert(0,presets);
+  var presetName=new TextBox{MinWidth=220,Margin=new Thickness(0,0,8,8),VerticalContentAlignment=VerticalAlignment.Center,ToolTip=L.T("Ön ayar adı")};System.Windows.Automation.AutomationProperties.SetName(presetName,L.T("Ön ayar adı"));var savePreset=Action(L.T("Ön ayarı kaydet"));
+  var saveRow=SettingsKit.Buttons(savePreset);saveRow.Children.Insert(0,presetName);saveRow.Margin=new Thickness(0,8,0,-8);
+  main.Row(L.T("Ön ayar"),L.T("Kayıtlı bir eğriyi seç, AutoEQ dosyası içe aktar ya da şu anki eğriyi adlandırıp sakla."),SettingsKit.Stack(presetRow,saveRow),below:true);
+  var preamp=new TextBox{Text=EqualizerNumber(draft.PreampDb),Width=110,TextAlignment=TextAlignment.Right};System.Windows.Automation.AutomationProperties.SetName(preamp,L.T("Ön kazanç (dB)"));
+  main.Row(L.T("Ön kazanç (dB)"),L.T("−30 ile 0 arasında; kırpılmayı önlemek için gerektiğinde otomatik düşürülür."),preamp);
   var curve=new System.Windows.Shapes.Path{StrokeThickness=2,StrokeLineJoin=PenLineJoin.Round};curve.SetResourceReference(Shape.StrokeProperty,"Accent");
   var axis=new Line{StrokeThickness=1,StrokeDashArray=[4,4]};axis.SetResourceReference(Shape.StrokeProperty,"Line");
   var canvas=new Canvas{Height=150,ClipToBounds=true,Children={axis,curve}};
-  var curveBox=new Border{Child=canvas,Padding=new Thickness(10),Margin=new Thickness(0,0,0,6)};curveBox.SetResourceReference(Border.BackgroundProperty,"ControlSurface");curveBox.SetResourceReference(Border.CornerRadiusProperty,"UiCardRadius");stack.Children.Add(curveBox);
-  var summary=Text("");
-  Text(L.T("Bantlar"),true);
-  var header=new Grid{Margin=new Thickness(0,0,0,4)};var rows=new StackPanel();stack.Children.Add(header);stack.Children.Add(rows);
+  var curveBox=new Border{Child=canvas,Padding=new Thickness(10)};curveBox.SetResourceReference(Border.BackgroundProperty,"ControlSurface");curveBox.SetResourceReference(Border.CornerRadiusProperty,"UiCardRadius");
+  var curveRow=main.Row(L.T("Tepki eğrisi · 48 kHz"),"",curveBox,below:true);var summary=SettingsKit.Note();summary.Margin=new Thickness(0,3,0,0);curveRow.AddStatus(summary);
+  var header=new Grid{Margin=new Thickness(0,0,0,4)};var rows=new StackPanel();
   void Columns(Grid grid){foreach(var width in new[]{36.0,150,110,100,80,40})grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(width)});}
   Columns(header);string[] titles=["",L.T("Tür"),L.T("Frekans (Hz)"),L.T("Kazanç (dB)"),"Q",""];for(int i=0;i<titles.Length;i++){var t=new TextBlock{Text=titles[i],FontSize=12};t.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumn(t,i);header.Children.Add(t);}
-  var actions=new WrapPanel{Margin=new Thickness(0,6,0,0)};stack.Children.Add(actions);var add=Action(L.T("Bant ekle"),actions);var reset=Action(L.T("Düzle"),actions);
-  var validation=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,0)};validation.SetResourceReference(TextBlock.ForegroundProperty,"Accent");stack.Children.Add(validation);
+  var add=Action(L.T("Bant ekle"));var reset=Action(L.T("Düzle"));var actions=SettingsKit.Buttons(add,reset);actions.Margin=new Thickness(0,6,0,-8);
+  var validation=new TextBlock{TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,8,0,0)};validation.SetResourceReference(TextBlock.ForegroundProperty,"Accent");
+  main.Row(L.T("Bantlar"),L.T("En fazla 10 bant; her bant için tür, frekans, kazanç ve Q."),SettingsKit.Stack(header,rows,actions,validation),below:true);
+  var crossfeed=SettingsKit.Choice();crossfeed.ItemsSource=new[]{L.T("Kapalı · özgün örnekler"),L.T("Hafif · 700 Hz, 4,5 dB"),L.T("Chu Moy · 700 Hz, 6 dB"),L.T("Jan Meier · 650 Hz, 9,5 dB")};crossfeed.SelectedIndex=(int)draft.Crossfeed;System.Windows.Automation.AutomationProperties.SetName(crossfeed,L.T("Kulaklık crossfeed'i"));
+  cross.Row(L.T("Kulaklık crossfeed'i"),L.T("Kulaklıkta stereo sesi hoparlör dinlemeye yaklaştırır; açıkken bit-perfect değildir."),crossfeed,L.T("Kulaklıkta stereo sesi hoparlör dinlemeye yaklaştırır: her kulağa diğer kanalın alçak frekansları az miktarda karıştırılır. Ekolayzırdan bağımsız açılır ve aynı aşamada, ondan sonra çalışır. Yalnızca stereo kaynaklarda uygulanır; açıkken çıkış bit-perfect değildir. Mono seviye korunur ve hiçbir frekans yükseltilmez. DSD/DoP çıkışında uygulanmaz."));
   var bandRows=new List<EqualizerRow>();
   void Changed(){if(loading)return;apply.Stop();apply.Start();}
   void AddRow(EqualizerBand band)
@@ -90,11 +89,11 @@ public partial class MainWindow
     if(!band.Valid){error=L.T($"Bant {i+1}: frekans 10–40000 Hz, kazanç −24 ile +24 dB, Q 0,1 ile 20 arasında olmalı.");return false;}
     bands.Add(band);
    }
-   draft.Enabled=enabled.IsChecked==true;draft.PreampDb=pre;draft.Bands=bands;return true;
+   draft.Enabled=enabled.IsChecked==true;draft.PreampDb=pre;draft.Bands=bands;draft.Crossfeed=crossfeed.SelectedIndex is >0 and <=3?(CrossfeedLevel)crossfeed.SelectedIndex:CrossfeedLevel.Off;return true;
   }
   void DrawCurve()
   {
-   var design=EqualizerDesign.Create(new(true,draft.PreampDb,draft.Bands.ToArray()),48000);
+   var design=EqualizerDesign.Create(new(true,draft.PreampDb,draft.Bands.ToArray()),48000,1);
    double width=Math.Max(1,canvas.ActualWidth),height=canvas.Height;
    var points=Enumerable.Range(0,240).Select(i=>20*Math.Pow(1000,i/239.0)).Select(f=>design.ResponseDb(f)).ToArray();
    double range=Math.Max(12,Math.Ceiling(points.Max(Math.Abs)/6)*6);double Y(double db)=>height/2-db/range*(height/2-4);
@@ -105,7 +104,7 @@ public partial class MainWindow
   void Update(){if(Read(out string error)){validation.Text="";DrawCurve();ApplyEqualizerLive(draft.Profile());}else validation.Text=error;}
   apply.Tick+=(_,_)=>{apply.Stop();Update();};
   canvas.SizeChanged+=(_,_)=>DrawCurve();
-  enabled.Checked+=(_,_)=>Changed();enabled.Unchecked+=(_,_)=>Changed();preamp.TextChanged+=(_,_)=>Changed();
+  enabled.Checked+=(_,_)=>Changed();enabled.Unchecked+=(_,_)=>Changed();preamp.TextChanged+=(_,_)=>Changed();crossfeed.SelectionChanged+=(_,_)=>Changed();
   add.Click+=(_,_)=>{if(bandRows.Count>=EqualizerPreferences.MaxBands)return;AddRow(new EqualizerBand(EqualizerBandType.Peak,1000,0,1));add.IsEnabled=bandRows.Count<EqualizerPreferences.MaxBands;Changed();};
   reset.Click+=(_,_)=>{draft.Bands=[];draft.PreampDb=0;draft.PresetName="";LoadBands();LoadPresets();Changed();};
   presets.SelectionChanged+=(_,_)=>
@@ -138,10 +137,9 @@ public partial class MainWindow
    catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or InvalidDataException or FormatException){validation.Text=L.T("Dosya okunamadı: ")+ex.Message;}
   };
   LoadBands();LoadPresets();presetName.Text=draft.PresetName;
-  foreach(var control in new Control[]{enabled})control.SetResourceReference(Control.ForegroundProperty,"Ink");
   bool Valid(){apply.Stop();bool ok=Read(out string error);validation.Text=ok?"":error;return ok;}
   void Save(){if(!Valid())return;draft.Save(EqualizerSettingsPath);equalizerPreferences=draft.Copy();ApplyEqualizerLive(equalizerPreferences.Profile());}
   void Cancel(){apply.Stop();ApplyEqualizerLive(equalizerPreferences.Profile());}
-  return new(scroll,Save,Cancel,Valid);
+  return new(stack,Save,Cancel,Valid);
  }
 }

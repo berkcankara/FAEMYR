@@ -105,16 +105,53 @@ public sealed class ScopeSource(IWaveProvider source,WaveStream? stream=null,boo
 internal sealed class VisualizerFramePacer
 {
  public double TargetFps{get;set;}=60;
- TimeSpan observed=TimeSpan.MinValue,next=TimeSpan.MinValue;
- public void Reset(){observed=next=TimeSpan.MinValue;}
+ // Draw every n-th compositor frame, so frames are evenly spaced. Picking
+ // frames by a 60 fps deadline on a 165 Hz display alternates 3-3-2 refresh
+ // gaps (18, 18, 12 ms), which looks like stutter. n follows the measured
+ // refresh: 60 Hz → every frame, 120 Hz → 60 fps, 144 Hz → 72, 165 Hz → 55.
+ TimeSpan observed=TimeSpan.MinValue;int sinceAccepted;
+ readonly double[] gaps=new double[9];int gapCount,gapIndex;
+ public void Reset(){observed=TimeSpan.MinValue;sinceAccepted=0;gapCount=gapIndex=refreshCount=refreshIndex=0;}
+ public int Stride{get;private set;}=1;
+ // When set (above zero), this many refreshes per frame instead of following TargetFps.
+ public int StrideOverride{get;set;}
+ // The display's refresh interval, or 0 until enough frames were seen. When
+ // the UI thread is busy, some gaps span two refreshes; the lower quartile of
+ // the last 24 gaps ignores those, where the median above would not.
+ readonly double[] refreshGaps=new double[24];int refreshCount,refreshIndex;
+ public double RefreshMs
+ {
+  get
+  {
+   if(refreshCount<12)return 0;
+   Span<double> sorted=stackalloc double[24];refreshGaps.AsSpan(0,refreshCount).CopyTo(sorted);sorted=sorted[..refreshCount];sorted.Sort();return sorted[refreshCount/4];
+  }
+ }
  public bool Accept(TimeSpan timestamp)
  {
-  var interval=TimeSpan.FromSeconds(1/Math.Clamp(double.IsFinite(TargetFps)?TargetFps:60,30,120));
-  if(timestamp==observed)return false;if(timestamp<observed)next=TimeSpan.MinValue;observed=timestamp;
-  if(next!=TimeSpan.MinValue&&timestamp.Ticks+TimeSpan.TicksPerMillisecond/4<next.Ticks)return false;
-  // Advance the deadline instead of measuring from the last accepted refresh.
-  // This avoids falling to 48 fps on 144 Hz displays or skipping 60 Hz frames.
-  next=next==TimeSpan.MinValue||timestamp-next>interval?timestamp+interval:next+interval;return true;
+  if(timestamp==observed)return false;
+  if(observed==TimeSpan.MinValue||timestamp<observed){observed=timestamp;sinceAccepted=0;return true;}
+  double gap=(timestamp-observed).TotalMilliseconds;observed=timestamp;
+  // A pause or a long stall restarts the cadence instead of catching up.
+  if(gap>250){sinceAccepted=0;return true;}
+  gaps[gapIndex]=gap;gapIndex=(gapIndex+1)%gaps.Length;if(gapCount<gaps.Length)gapCount++;
+  refreshGaps[refreshIndex]=gap;refreshIndex=(refreshIndex+1)%refreshGaps.Length;if(refreshCount<refreshGaps.Length)refreshCount++;
+  Stride=StrideOverride>0?StrideOverride:StrideFor(MedianGap(),1000/Math.Clamp(double.IsFinite(TargetFps)?TargetFps:60,30,120));
+  if(++sinceAccepted<Stride)return false;
+  sinceAccepted=0;return true;
+ }
+ double MedianGap()
+ {
+  Span<double> sorted=stackalloc double[9];gaps.AsSpan(0,gapCount).CopyTo(sorted);sorted=sorted[..gapCount];sorted.Sort();return sorted[gapCount/2];
+ }
+ // The stride whose rate is closest to the target without falling below
+ // 85 % of it; ties go to the smoother, faster rate.
+ public static int StrideFor(double refreshMs,double targetMs)
+ {
+  if(!double.IsFinite(refreshMs)||refreshMs<=0||refreshMs*1.08>=targetMs)return 1;
+  int best=1;double bestError=double.MaxValue;
+  for(int k=1;k<=8;k++){double interval=refreshMs*k;if(k>1&&interval>targetMs/.85)break;double error=Math.Abs(interval-targetMs)/interval;if(error<bestError-1e-9){best=k;bestError=error;}}
+  return best;
  }
 }
 

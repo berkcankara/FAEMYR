@@ -39,12 +39,13 @@ public partial class MainWindow
  void CenterFullscreenContent(bool animate)
  {
   if(fullscreenArtworkMoving)return;
-  bool centered=fullscreenPlayer&&fullscreenControlsIdle.Hidden;
+  bool centered=fullscreenPlayer&&fullscreenControlsIdle.Hidden&&!fullscreenGlassActive;
   double ArtworkOffset()=>FullscreenCenterOffset(FullscreenArtwork,FullscreenCover,FullscreenArtworkShift);
   var lyricViewport=LyricsScroll.Visibility==Visibility.Visible?(FrameworkElement)LyricsScroll:LyricsPlain;
   double LyricsOffset()=>FullscreenCenterOffset(FullscreenLyricsHost,lyricViewport.ActualHeight>0?lyricViewport:FullscreenLyricsHost,FullscreenLyricsShift);
   AnimateFullscreenOffset(FullscreenArtworkShift,centered?ArtworkOffset():0,animate);
-  AnimateFullscreenOffset(FullscreenLyricsShift,centered?LyricsOffset():0,animate);
+  // Lyrics beside the visualizer keep their own panel; only the cover layout re-centres them.
+  AnimateFullscreenOffset(FullscreenLyricsShift,centered&&ReferenceEquals(LyricsCard.Parent,FullscreenLyricsHost)?LyricsOffset():0,animate);
  }
  double FullscreenCenterOffset(FrameworkElement content,FrameworkElement focus,TranslateTransform shift)
  {

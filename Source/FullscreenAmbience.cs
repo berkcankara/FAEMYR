@@ -37,11 +37,13 @@ public partial class MainWindow
  bool CanAnimateFullscreen=>fullscreenPlayer&&IsLoaded&&IsVisible&&WindowState!=WindowState.Minimized&&SystemParameters.ClientAreaAnimation;
  void UpdateFullscreenAmbience()
  {
-  if(!CanAnimateFullscreen){StopFullscreenAmbience();return;}
+  UpdateFullscreenVisualizerLoop();
+  // nothing to reset again until fullscreen animates once more.
+  if(!CanAnimateFullscreen){if(!fullscreenAmbienceAtRest)StopFullscreenAmbience();return;}
   bool playing=audio.IsPlaying&&audio.Scope!=null;
-  if(!playing&&fullscreenAmbience.Opacity==0&&fullscreenAura.Settled){StopFullscreenAmbience();return;}
+  if(!playing&&fullscreenAmbience.Opacity==0&&fullscreenAura.Settled){if(!fullscreenAmbienceAtRest)StopFullscreenAmbience();return;}
   if(fullscreenAmbienceSubscribed)return;
-  fullscreenAmbienceSubscribed=true;fullscreenAmbienceFrame=TimeSpan.MinValue;fullscreenAmbiencePacer.Reset();CompositionTarget.Rendering+=FullscreenAmbienceFrame;
+  fullscreenAmbienceSubscribed=true;fullscreenAmbienceAtRest=false;fullscreenAmbienceFrame=TimeSpan.MinValue;fullscreenAmbiencePacer.Reset();CompositionTarget.Rendering+=FullscreenAmbienceFrame;
  }
  void FullscreenAmbienceFrame(object? sender,EventArgs args)
  {
@@ -72,5 +74,7 @@ public partial class MainWindow
   fullscreenAmbienceSubscribed=false;fullscreenAmbience.Reset();FullscreenAmbientShade.Opacity=0;fullscreenAmbienceCapture=null;
   // The aura rests as a still glow when playback pauses or motion is off.
   fullscreenAura.Reset();if(fullscreenAuraLayer!=null)ApplyFullscreenAura(fullscreenAura.Frame);
+  fullscreenAmbienceAtRest=true;
  }
+ bool fullscreenAmbienceAtRest;
 }

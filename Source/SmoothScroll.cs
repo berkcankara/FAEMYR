@@ -43,8 +43,15 @@ public static class SmoothScroll
   void Frame(object? s,EventArgs e)
   {
    if(!viewer.IsVisible){Stop();return;}
-   if(e is RenderingEventArgs frame){if(lastFrame==frame.RenderingTime)return;lastFrame=frame.RenderingTime;}
-   target=Math.Clamp(target,0,viewer.ScrollableHeight);long stamp=Stopwatch.GetTimestamp();double dt=(stamp-last)/(double)Stopwatch.Frequency;last=stamp;
+   long stamp=Stopwatch.GetTimestamp();double dt=(stamp-last)/(double)Stopwatch.Frequency;last=stamp;
+   if(e is RenderingEventArgs frame)
+   {
+    if(lastFrame==frame.RenderingTime)return;
+    // Step by the frames' presentation times, not by when this handler ran,
+    // so a busy moment on the UI thread does not make the scroll uneven.
+    if(lastFrame is {} previous&&frame.RenderingTime>previous)dt=(frame.RenderingTime-previous).TotalSeconds;lastFrame=frame.RenderingTime;
+   }
+   target=Math.Clamp(target,0,viewer.ScrollableHeight);
    double next=viewer.VerticalOffset+(target-viewer.VerticalOffset)*(1-Math.Exp(-Math.Clamp(dt,0,.1)/timeConstant));viewer.ScrollToVerticalOffset(next);
    if(Math.Abs(next-target)<.35){viewer.ScrollToVerticalOffset(target);Stop();}
   }

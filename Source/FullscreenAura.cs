@@ -109,6 +109,7 @@ public partial class MainWindow
    auraShifts[i].X=centers[i].X-d/2;auraShifts[i].Y=centers[i].Y-d/2;auraScales[i].ScaleX=auraScales[i].ScaleY=scales[i];
    if(Math.Abs(auraShapes[i].Opacity-opacities[i])>.0005)auraShapes[i].Opacity=opacities[i];
   }
+  if(fullscreenGlass?.Visibility==Visibility.Visible)PlaceFullscreenGlassLights(centers,[auraShapes[0].Width/2*scales[0],auraShapes[1].Width/2*scales[1],auraShapes[2].Width/2*scales[2]],opacities);
  }
  // Bright, saturated light colors from the artwork, kept dark enough under
  // light text in dark themes and soft in the light theme.
@@ -133,6 +134,7 @@ public partial class MainWindow
    var current=stop.Color;stop.BeginAnimation(GradientStop.ColorProperty,null);stop.Color=target;
    if(animate)stop.BeginAnimation(GradientStop.ColorProperty,new ColorAnimation(current,target,TimeSpan.FromMilliseconds(900)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseInOut},FillBehavior=FillBehavior.Stop});
   }
+  UpdateFullscreenGlassLights(colors,light,animate);
  }
  // Crossfades the album gradient: the old one stays on top and fades out.
  void SetFullscreenBackdrop(Brush next,bool animate)

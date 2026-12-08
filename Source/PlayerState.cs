@@ -43,6 +43,8 @@ public sealed class PlayerSession
  public bool Shuffle{get;set;}
  public RepeatMode Repeat{get;set;}
  public PlaybackOrderState? Order{get;set;}public int SmartViewIndex{get;set;}
+ // The first track of an active local radio; older versions ignore it.
+ public string? RadioSeed{get;set;}
  public static PlayerSession? Load(string path){var s=PlayerJson.Read<PlayerSession>(path);return s?.Version==1&&s.Queue!=null?s:null;}
  public (List<Track> Queue,int Index,Track? Current,double Seconds) Resolve(IEnumerable<Track> library,Func<string,bool>? exists=null)
  {

@@ -13,6 +13,9 @@ public static class L
  static Dictionary<string,string> Read(){using var stream=typeof(L).Assembly.GetManifestResourceStream("Faemyr.Assets.en.json")!;return JsonSerializer.Deserialize<Dictionary<string,string>>(stream)!;}
  public static string T(string text)=>Current=="en"&&english.TryGetValue(text,out var translated)?translated:text;
  public static string T(ref LocalizedStringHandler text)=>text.ToString();
+ // Whole-sentence translation with numbered holes, for sentences whose word
+ // order differs between languages.
+ public static string F(string format,params object?[] args)=>string.Format(CultureInfo.CurrentCulture,T(format),args);
  public static string LanguagePath=>Path.Combine(Paths.Data,"language.json");
  public static string ReadLanguage(){try{return JsonSerializer.Deserialize<string>(File.ReadAllText(LanguagePath))=="en"?"en":"tr";}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException){return "tr";}}
  public static void Save(string id)=>PlayerJson.Write(LanguagePath,id=="en"?"en":"tr");
@@ -30,10 +33,13 @@ public static class L
  {
   if(Current!="en")return text;
   int arrow=text.IndexOf('→');if(arrow>=0&&(text.StartsWith("Kaynak:")||text.StartsWith("DSD:"))){int end=text.IndexOf('\n',arrow);if(end<0)end=text.Length;return Signal(text[..arrow])+text[arrow..end]+(end<text.Length?Signal(text[end..]):"");}
-  foreach(var pair in english.Where(p=>p.Key.Length>3).OrderByDescending(p=>p.Key.Length))
+  foreach(var pair in SignalPhrases)
    if(text.Contains(pair.Key,StringComparison.Ordinal))text=text.Replace(pair.Key,pair.Value,StringComparison.Ordinal);
   return text;
  }
+ // Longest phrases first, sorted once instead of on every signal update.
+ static KeyValuePair<string,string>[]? signalPhrases;
+ static KeyValuePair<string,string>[] SignalPhrases=>signalPhrases??=english.Where(p=>p.Key.Length>3).OrderByDescending(p=>p.Key.Length).ToArray();
 }
 [InterpolatedStringHandler]
 public ref struct LocalizedStringHandler

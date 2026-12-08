@@ -130,6 +130,7 @@ struct MainContent: View {
         case "artists": ArtistGallery()
         case "playlists": PlaylistGallery()
         case "stats": StatisticsView()
+        case "browse" where !model.browseShowsTracks: BrowseGallery()
         default: TrackTable()
         }
     }
@@ -165,6 +166,12 @@ struct PageHeader: View {
             if model.view == "albums" { AlbumSortTools(grouping: true, caption: caption, box: box) }
             if model.view == "artists" { ArtistSortTools(caption: caption, box: box) }
             if model.view == "favorites" && model.favoritesTab == "albums" { AlbumSortTools(grouping: false, caption: caption, box: box) }
+            if model.view == "browse" && !model.browseValue.isEmpty {
+                let back = model.browseTab == "folder" ? (model.browseShowTracks && model.browseFolderHasChildren(model.browseValue) ? tr("Alt klasörler") : tr("Üst klasör")) : tr("Tümüne dön")
+                Button(back) { model.browseBack() }.buttonStyle(FButtonStyle()).frame(height: 40)
+                if model.browseTab == "folder" && !model.browseShowTracks { Button(tr("Parçaları göster")) { model.browseShowTracks = true; model.refresh() }.buttonStyle(FButtonStyle()).frame(height: 40) }
+                Button(tr("Sıraya ekle")) { let t = model.browseSelection(); if !t.isEmpty { model.enqueue(t, next: false) } }.buttonStyle(FButtonStyle()).frame(height: 40)
+            }
             PagePlayButton(iconOnly: iconPlay)
         }
         .fixedSize()
@@ -258,6 +265,15 @@ struct CollectionToolbar: View {
                         HStack(spacing: 8) {
                             tab(tr("Parçalar"), "tracks"); tab(tr("Albümler"), "albums")
                         }
+                    } else if v == "browse" {
+                        HStack(spacing: 8) {
+                            ForEach([("genre", "Türler"), ("year", "Yıllar"), ("composer", "Besteciler"), ("folder", "Klasörler")], id: \.0) { key, title in
+                                let active = model.browseTab == key
+                                Button(tr(title)) { model.setBrowseTab(key) }
+                                    .buttonStyle(FButtonStyle(background: active ? theme.accent : theme.control, foreground: active ? theme.onAccent : theme.ink, padding: EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)))
+                                    .frame(height: 36).accessibilityAddTraits(active ? .isSelected : [])
+                            }
+                        }
                     } else if v == "tracks" {
                         HStack(spacing: 10) {
                             FPicker(items: Array(smartPresets.indices), label: { smartPresets[$0].name }, selection: Binding(get: { model.smartViewIndex }, set: { model.smartViewIndex = $0; model.refresh() }), height: 44).frame(width: 215)
@@ -276,6 +292,7 @@ struct CollectionToolbar: View {
                         Button(tr("Geri al")) { model.undoQueue() }.buttonStyle(FButtonStyle()).disabled(model.queueUndo.isEmpty).help(tr("Kuyruk değişikliğini geri al · Ctrl+Z"))
                     }
                     if v == "playlists" {
+                        Button(tr("M3U içe aktar…")) { model.importM3u() }.buttonStyle(FButtonStyle())
                         Button(tr("＋ Akıllı liste")) { PlaylistEditor.open(model, existing: nil, smart: true) }.buttonStyle(FButtonStyle())
                         Button(tr("＋ Yeni çalma listesi")) { PlaylistEditor.open(model, existing: nil, smart: false) }.buttonStyle(FButtonStyle(background: theme.accent, foreground: theme.onAccent))
                     }
@@ -604,5 +621,46 @@ struct CollectionEmpty: View {
         .frame(maxWidth: 360).padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 18).fill(theme.surface))
+    }
+}
+
+/// Browse categories as cards (genres, years, composers, folders); a folder with subfolders drills down.
+struct BrowseGallery: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    @Local private var edges = ScrollEdges()
+    var body: some View {
+        let cols = max(1, theme.ui.playlistColumns), gap = theme.ui.cardGap
+        let entries = model.browseEntries
+        let rows = stride(from: 0, to: entries.count, by: cols).map { Array(entries[$0..<min($0 + cols, entries.count)]) }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(rows.indices, id: \.self) { i in
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(rows[i]) { e in
+                            Button { model.openBrowseEntry(e) } label: {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: theme.cardRadius, style: .continuous).fill(theme.control)
+                                        Icon(name: e.kind == "folder" ? "browse" : "music", size: 40, color: theme.muted)
+                                        Thumb(path: e.cover, pixels: 400, radius: theme.cardRadius)
+                                    }.aspectRatio(1, contentMode: .fit)
+                                    Text(e.name).font(theme.font(16, .semibold)).lineLimit(1).padding(.top, 10).padding(.bottom, 4)
+                                    Text(e.detail).font(theme.font(12)).foregroundStyle(theme.muted).lineLimit(1)
+                                }.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).help(e.name + "\n" + e.detail).accessibilityLabel(e.name + ", " + e.detail)
+                            .contextMenu {
+                                Button(tr("Sıraya ekle")) { let t = LibraryBrowser.order(model.library.filter { LibraryBrowser.matches($0, kind: e.kind, key: e.key) }, kind: e.kind); model.enqueue(t, next: false) }
+                            }
+                            .padding(EdgeInsets(top: 0, leading: gap, bottom: gap + 14, trailing: gap)).frame(maxWidth: .infinity)
+                        }
+                        ForEach(0..<max(0, cols - rows[i].count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                    }
+                }
+            }
+            .background(ScrollEdgeProbe(edges: $edges))
+        }
+        .mask(EdgeFade(edges: edges))
     }
 }

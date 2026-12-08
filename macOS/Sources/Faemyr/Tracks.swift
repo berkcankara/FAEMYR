@@ -371,6 +371,7 @@ struct HeroHeader: View {
                 if model.view == "playlist" {
                     HeroIconButton(icon: "edit", height: h, help: tr("Listeyi düzenle")) { if let p = model.currentPlaylist { PlaylistEditor.open(model, existing: p, smart: p.smartQuery != nil) } }
                     HeroIconButton(icon: "trash", height: h, help: tr("Listeyi sil")) { if let p = model.currentPlaylist { model.deletePlaylist(p) } }
+                    M3uExportButton(height: h)
                 }
                 if model.view == "album" {
                     let fav = model.favorites.isAlbumFavorite(model.albumKey)
@@ -507,5 +508,20 @@ struct ArtistBiographyCard: View {
         }
         .padding(26).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: theme.panelRadius).fill(theme.surface).overlay(RoundedRectangle(cornerRadius: theme.panelRadius).strokeBorder(theme.line, lineWidth: 1)))
+    }
+}
+
+/// Playlist page: export as M3U8 with relative or full paths.
+struct M3uExportButton: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    let height: Double
+    @Local private var anchor = MenuAnchor()
+    var body: some View {
+        HeroIconButton(icon: "playlist", height: height, help: tr("M3U olarak dışa aktar…")) {
+            anchor.popUp([(tr("Göreli yollarla (liste müzikle birlikte taşınabilir)…"), false, { model.exportM3u(relative: true) }),
+                          (tr("Tam yollarla (yalnızca bu bilgisayarda)…"), false, { model.exportM3u(relative: false) })], height: height)
+        }
+        .background(AnchorView(anchor: anchor))
     }
 }

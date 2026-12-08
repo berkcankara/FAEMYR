@@ -175,12 +175,8 @@ final class AppModel {
     var artistPhotoCredit: ArtistPhoto?
 
     @ObservationIgnored var timer: Timer?
-    @ObservationIgnored var listeningTrack: Track?
-    @ObservationIgnored var listened = 0.0
-    @ObservationIgnored var listenStarted = Date()
+    @ObservationIgnored let tracker = ListeningTracker()
     @ObservationIgnored let playLog = PlayLog(directory: Paths.data)
-    @ObservationIgnored var lastListenPosition = 0.0
-    @ObservationIgnored var listenCounted = false
     @ObservationIgnored var lastHistorySave = Date()
     @ObservationIgnored var searchWork: DispatchWorkItem?
     @ObservationIgnored var watcher: FolderWatcher?
@@ -244,7 +240,7 @@ final class AppModel {
         if let o = s.order { order.restore(o) }
         shuffle = order.shuffle; repeatMode = order.repeat
         if let t = r.current { resumePrepared = true; resumeSeconds = r.seconds; position = r.seconds; duration = t.seconds; showDetails(t) }
-        view = ["albums", "artists", "tracks", "favorites", "playlists", "queue", "stats", "album", "artist", "playlist"].contains(s.view) ? s.view : "albums"
+        view = ["albums", "artists", "tracks", "favorites", "playlists", "queue", "stats", "browse", "album", "artist", "playlist"].contains(s.view) ? s.view : "albums"
         albumKey = s.albumKey; artistName = s.artistName; playlistId = s.playlistId; favoritesTab = s.favoritesTab; search = s.search
         smartViewIndex = s.smartViewIndex.clamped(0, smartPresets.count - 1)
         restoreRadio(s.radioSeed)
@@ -265,7 +261,7 @@ final class AppModel {
     }
 
     func shutdown() {
-        finishListening(); listeningTrack = nil
+        finishListening()
         saveSession(); saveListening(); playerPrefs.save(); panel.save()
         audio.shutdown()
         try? PlayerJson.write(Paths.file("queue.json"), queue.map(\.path))
@@ -304,7 +300,7 @@ final class AppModel {
 
     // MARK: Navigation & RefreshView
 
-    func navigate(_ v: String) { view = v; refresh() }
+    func navigate(_ v: String) { if v == "browse" { browseValue = ""; browseName = ""; browseShowTracks = false }; view = v; refresh() }
     func openAlbum(_ key: String) { albumKey = key; view = "album"; refresh() }
     func openPlaylist(_ id: String) { playlistId = id; view = "playlist"; search = ""; refresh() }
     func openArtist(_ name: String) {
@@ -455,7 +451,7 @@ final class AppModel {
     }
 
     var isHero: Bool { view == "album" || view == "playlist" }
-    var isCollection: Bool { ["albums", "artists", "artist", "playlists"].contains(view) || (view == "favorites" && favoritesTab == "albums") }
+    var isCollection: Bool { ["albums", "artists", "artist", "playlists"].contains(view) || (view == "browse" && !browseShowsTracks) || (view == "favorites" && favoritesTab == "albums") }
 
     func albumCards(_ tracks: [Track]) -> [AlbumCard] {
         var groups: [String: [Track]] = [:]; var order: [String] = []
@@ -501,6 +497,16 @@ final class AppModel {
             pageTitle = tr("Sanatçılar"); sectionTitle = tr("Koleksiyonundaki sanatçılar")
             let artists = ArtistCatalog.cards(list), descending = albumSort.artistMode == .nameDescending
             artistRows = GallerySections.rows(descending ? artists.reversed() : artists, columns: ui.artistColumns, key: albumSort.groupByLetter ? { $0.name } : nil, descending: descending)
+        } else if view == "browse" && !browseShowsTracks {
+            browseEntries = browseTab == "year" ? LibraryBrowser.years(library) : browseTab == "composer" ? LibraryBrowser.composers(library)
+                : browseTab == "folder" ? LibraryBrowser.folders(library, parent: browseValue, roots: roots) : LibraryBrowser.genres(library)
+            pageTitle = browseValue.isEmpty ? tr("Göz at") : browseName; sectionTitle = ""
+            if !browseValue.isEmpty { libraryStats = browseValue + " · " + trn("{0:N0} parça", library.filter { LibraryBrowser.inFolder($0, browseValue) }.count) }
+            else {
+                let known = browseEntries.filter { $0.key != LibraryBrowser.unknown }.count
+                libraryStats = browseTab == "year" ? trn("{0:N0} yıl", browseEntries.count) : browseTab == "composer" ? trn("{0:N0} besteci", known) : browseTab == "folder" ? trn("{0:N0} klasör", browseEntries.count) : trn("{0:N0} tür", known)
+            }
+            if browseEntries.isEmpty { showEmpty(tr("Burada gösterilecek bir şey yok."), browseTab == "composer" ? tr("Parçalarında besteci etiketi yok. Etiket düzenleyiciden ekleyebilirsin.") : tr("Müzik arşivine klasör eklediğinde burada görünür.")) }
         } else if view == "stats" {
             refreshStatistics()
             pageTitle = tr("Dinleme istatistikleri"); sectionTitle = tr("Dinleme özeti")
@@ -514,6 +520,7 @@ final class AppModel {
             let albumSongs = view == "album" ? library.filter { $0.albumKey == albumKey } : nil
             var result: [Track]
             if view == "queue" { result = queue }
+            else if view == "browse" { result = browseSelection() }
             else if view == "playlist", let p = currentPlaylist { result = PlaylistStore.resolve(p, library, listening) }
             else if let albumSongs { result = AlbumDiscs.order(albumSongs) }
             else { result = library.sorted { a, b in
@@ -531,7 +538,7 @@ final class AppModel {
             trackRows = result
             discGrouped = albumSongs != nil && AlbumDiscs.multiple(albumSongs!)
             if isHero { for t in result { if ui.showWaveforms && waveforms[t.path] == nil { waveformQueue.enqueue(t, urgent: true) } } }
-            pageTitle = favoriteTracks ? tr("Favoriler") : view == "queue" ? tr("Çalma kuyruğu") : view == "album" ? (albumSongs?.first?.album ?? tr("Albüm")) : view == "playlist" ? (currentPlaylist?.name ?? tr("Çalma listesi")) : tr("Tüm parçalar")
+            pageTitle = view == "browse" ? browseName : favoriteTracks ? tr("Favoriler") : view == "queue" ? tr("Çalma kuyruğu") : view == "album" ? (albumSongs?.first?.album ?? tr("Albüm")) : view == "playlist" ? (currentPlaylist?.name ?? tr("Çalma listesi")) : tr("Tüm parçalar")
             sectionTitle = view == "queue" ? (radio != nil ? trn("Radyo · “{0}” ve benzerleri · {1} parça sırada", radio!.origin.title, queue.count) : "\(queue.count)" + tr(" parça sırada")) : ""
             if favoriteTracks && result.isEmpty { showEmpty(query.isEmpty ? tr("Henüz favori parça yok.") : tr("Parça bulunamadı."), tr("Bir parçanın yanındaki kalbe tıklayarak veya sağ tık menüsünden favorilerine ekleyebilirsin.")) }
             if view == "tracks" && result.isEmpty && !library.isEmpty { showEmpty(tr("Eşleşen parça yok."), tr("Aramanı veya yıldız filtresini değiştirebilirsin.")) }
@@ -571,8 +578,64 @@ final class AppModel {
 
     // MARK: Playback
 
-    // Filled in by the Browse step.
-    func browseTracks() -> [Track] { library }
+    // MARK: Browse (BrowseView.cs)
+
+    var browseTab = "genre"
+    var browseValue = ""
+    var browseName = ""
+    var browseShowTracks = false
+    var browseEntries: [BrowseEntry] = []
+    var browseShowsTracks: Bool { view == "browse" && !browseValue.isEmpty && (browseTab != "folder" || browseShowTracks) }
+    /// What the page Play plays on Browse: the selected value's tracks, or the whole library.
+    func browseTracks() -> [Track] { browseValue.isEmpty ? library : browseSelection() }
+    func browseSelection() -> [Track] {
+        browseValue.isEmpty ? [] : LibraryBrowser.order(library.filter { LibraryBrowser.matches($0, kind: browseTab, key: browseValue) }, kind: browseTab)
+    }
+    func browseFolderHasChildren(_ folder: String) -> Bool {
+        library.contains { LibraryBrowser.inFolder($0, folder) && ($0.audioPath as NSString).deletingLastPathComponent.caseInsensitiveCompare(folder) != .orderedSame }
+    }
+    func openBrowse() { view = "browse"; browseValue = ""; browseName = ""; browseShowTracks = false; refresh() }
+    func setBrowseTab(_ tab: String) { browseTab = tab; browseValue = ""; browseName = ""; browseShowTracks = false; view = "browse"; refresh() }
+    func openBrowseEntry(_ e: BrowseEntry) { browseValue = e.key; browseName = e.name; browseShowTracks = e.kind != "folder" || !e.hasChildren; refresh() }
+    func browseBack() {
+        if browseTab == "folder" && !browseValue.isEmpty {
+            if browseShowTracks && browseFolderHasChildren(browseValue) { browseShowTracks = false; refresh(); return }
+            let parent = (browseValue as NSString).deletingLastPathComponent
+            let top = LibraryBrowser.topFolders(library, roots: roots).contains { $0.caseInsensitiveCompare(browseValue) == .orderedSame }
+            browseValue = top || parent.isEmpty || parent == browseValue ? "" : parent
+            browseName = browseValue.isEmpty ? "" : (browseValue as NSString).lastPathComponent; browseShowTracks = false
+        } else { browseValue = ""; browseName = ""; browseShowTracks = false }
+        refresh()
+    }
+
+    // MARK: M3U (M3uPlaylists.cs)
+
+    func importM3u() {
+        let panel = NSOpenPanel(); panel.title = tr("M3U çalma listesi seç"); panel.allowedContentTypes = []; panel.allowsOtherFileTypes = true
+        panel.allowedFileTypes = ["m3u", "m3u8"]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let report: M3uReport
+        do { report = try M3u.read(url.path, library: library) } catch { status = tr("Çalma listesi okunamadı: ") + error.localizedDescription; return }
+        if !report.matched.isEmpty {
+            let p = LocalPlaylist(); p.name = report.name.isEmpty ? tr("İçe aktarılan liste") : report.name
+            p.description = trn("{0} dosyasından içe aktarıldı.", url.lastPathComponent); p.tracks = report.matched
+            playlists.append(p); savePlaylists()
+            playlistId = p.id; view = "playlist"; refresh()
+        }
+        var summary = report.matched.isEmpty ? tr("Listedeki parçaların hiçbiri arşivde bulunamadı; çalma listesi oluşturulmadı.") : trn("“{0}” listesi oluşturuldu: {1} parça eşleşti.", report.name, report.matched.count)
+        if report.duplicates > 0 { summary += " " + trn("{0} tekrar eden satır bir kez eklendi.", report.duplicates) }
+        if !report.unmatched.isEmpty {
+            summary += " " + trn("{0} satır eşleşmedi.", report.unmatched.count) + "\n\n" + tr("Eşleşmeyen satırlar aşağıda; arşivde olmayan, taşınmış dosyalar veya internet adresleri olabilir.") + "\n\n" + report.unmatched.prefix(200).joined(separator: "\n")
+        }
+        alert(summary, title: tr("M3U içe aktarma raporu"))
+    }
+    func exportM3u(relative: Bool) {
+        guard let p = currentPlaylist else { return }
+        let panel = NSSavePanel(); panel.title = tr("Çalma listesini dışa aktar"); panel.nameFieldStringValue = p.name + ".m3u8"; panel.allowedFileTypes = ["m3u8", "m3u"]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { let r = try M3u.write(trackRows, to: url.path, relative: relative); status = url.lastPathComponent + " · " + trn("{0:N0} parça", r.written) }
+        catch { status = error.localizedDescription }
+    }
 
     // MARK: Local radio (StatisticsView.cs radio part)
 
@@ -850,27 +913,20 @@ final class AppModel {
     /// incoming track becomes current at the handover, so the outgoing listen closes there with the seconds actually
     /// heard while playing (paused or skipped time never counts) and the incoming one counts from its own start.
     func beginListening(_ t: Track) {
-        finishListening()
-        listeningTrack = t; listened = 0; listenCounted = false; listenStarted = Date(); lastListenPosition = audio.position; _ = listening.get(t)
+        if let e = tracker.begin(t, position: audio.position) { playLog.add(e) }
+        _ = listening.get(t)
         maintainRadio()
     }
     /// Sessions shorter than a second (a skipped track) are not recorded.
-    func finishListening() {
-        if let t = listeningTrack, listened >= 1 { playLog.add(.from(t, started: listenStarted, seconds: listened, counted: listenCounted)) }
-        listened = 0
-    }
-    func saveListening() { listening.save(); try? playLog.save() }
+    func finishListening() { if let e = tracker.finish() { playLog.add(e) } }
     func updateListening() {
-        if let t = listeningTrack, audio.isPlaying {
-            let pos = audio.position, delta = pos - lastListenPosition; lastListenPosition = pos
-            if delta > 0 && delta < 1.5 {
-                listened += delta
-                let counted = !listenCounted && listened >= min(30, max(0.05, t.seconds * 0.5))
-                listening.add(t, delta, counted: counted); listenCounted = listenCounted || counted
-            }
+        if let t = tracker.track {
+            let r = tracker.update(position: audio.position, playing: audio.isPlaying)
+            if r.delta > 0 { listening.add(t, r.delta, counted: r.countedNow) }
         }
         if Date().timeIntervalSince(lastHistorySave) >= 30 { saveListening(); lastHistorySave = Date(); saveSession() }
     }
+    func saveListening() { listening.save(); try? playLog.save() }
 
     // MARK: Details / lyrics
 

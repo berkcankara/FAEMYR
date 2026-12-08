@@ -346,6 +346,9 @@ public enum TrackQuery {
                 case "artist": test = { SearchText.containsFolded($0.artist + " " + $0.albumArtist, folded) }
                 case "album": test = { SearchText.containsFolded($0.album, folded) }
                 case "format": test = { SearchText.containsFolded($0.codec, folded) || $0.audioPath.pathExtLower == value.lowercased() }
+                case "genre": test = { TagFields.genres($0).contains { SearchText.containsFolded($0, folded) } }
+                case "composer": test = { TagFields.composers($0).contains { SearchText.containsFolded($0, folded) } }
+                case "folder": test = { SearchText.containsFolded(($0.audioPath as NSString).deletingLastPathComponent, folded) }
                 case "year", "bits", "rate", "rating", "plays", "duration":
                     let compare = try numeric(value)
                     test = { t in

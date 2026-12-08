@@ -224,3 +224,35 @@ public struct SeededRandom: RandomNumberGenerator {
     public init(seed: UInt64) { state = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
     public mutating func next() -> UInt64 { state ^= state >> 12; state ^= state << 25; state ^= state >> 27; return state &* 2685821657736338717 }
 }
+
+/// Listening-session bookkeeping (ListeningHistory.cs), separated from the player so it can be tested with
+/// positions alone. Only position deltas of 0–1.5 s while playing count, so pauses and seeks add nothing.
+public final class ListeningTracker {
+    public private(set) var track: Track?
+    public private(set) var listened = 0.0
+    public private(set) var counted = false
+    public private(set) var started = Date()
+    var lastPosition = 0.0
+    public init() {}
+    /// Closes the current session (returned as a log entry when at least 1 s was heard) and starts `t`.
+    @discardableResult public func begin(_ t: Track?, position: Double, now: Date = Date()) -> PlayEvent? {
+        let closed = finish()
+        track = t; listened = 0; counted = false; started = now; lastPosition = position
+        return closed
+    }
+    /// Returns (seconds heard since the last update, became counted now).
+    public func update(position: Double, playing: Bool) -> (delta: Double, countedNow: Bool) {
+        guard let t = track, playing else { lastPosition = position; return (0, false) }
+        let delta = position - lastPosition; lastPosition = position
+        guard delta > 0 && delta < 1.5 else { return (0, false) }
+        listened += delta
+        let now = !counted && listened >= min(30, max(0.05, t.seconds * 0.5))
+        counted = counted || now
+        return (delta, now)
+    }
+    public func finish() -> PlayEvent? {
+        defer { listened = 0 }
+        guard let t = track, listened >= 1 else { return nil }
+        return .from(t, started: started, seconds: listened, counted: counted)
+    }
+}

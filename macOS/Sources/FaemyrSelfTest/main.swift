@@ -218,6 +218,67 @@ do {
     let elapsed = Date().timeIntervalSince(t0)
     check(batch.count == 8 && elapsed < 3, "radio: 20,000-track batch in \(String(format: "%.2f", elapsed)) s")
 }
+// Crossfade handover in the listening log: drive the tracker with the positions the engine reports.
+do {
+    let a = Track(); a.path = "/h/a.flac"; a.title = "A"; a.artist = "X"; a.album = "One"; a.seconds = 300
+    let b = Track(); b.path = "/h/b.flac"; b.title = "B"; b.artist = "Y"; b.album = "Two"; b.seconds = 300
+    let tr = ListeningTracker(); var log: [PlayEvent] = []
+    let t0 = Date()
+    if let e = tr.begin(a, position: 0, now: t0) { log.append(e) }
+    var pos = 0.0
+    for _ in 0..<2940 { pos += 0.1; _ = tr.update(position: pos, playing: true) }   // 294 s of A, then a 6 s crossfade starts
+    let handover = t0.addingTimeInterval(294)
+    if let e = tr.begin(b, position: 0, now: handover) { log.append(e) }            // B becomes current at the handover
+    pos = 0; for _ in 0..<100 { pos += 0.1; _ = tr.update(position: pos, playing: true) }
+    if let e = tr.finish() { log.append(e) }
+    check(log.count == 2 && abs(log[0].seconds - 294) < 0.05 && log[0].counted && log[0].path == a.path, "handover: outgoing listen closes with its heard seconds (\(log.first.map { String($0.seconds) } ?? "-"))")
+    check(log.count == 2 && log[1].path == b.path && log[1].time == Int64(handover.timeIntervalSince1970) && abs(log[1].seconds - 10) < 0.05, "handover: incoming track counts from its own start")
+    // Pause and seek: paused time and position jumps add nothing.
+    let p = ListeningTracker(); _ = p.begin(a, position: 0)
+    pos = 0; for _ in 0..<50 { pos += 0.1; _ = p.update(position: pos, playing: true) }
+    for _ in 0..<50 { _ = p.update(position: pos, playing: false) }                // paused 5 s
+    pos = 200; _ = p.update(position: pos, playing: true)                            // seek forward
+    for _ in 0..<30 { pos += 0.1; _ = p.update(position: pos, playing: true) }
+    pos = 20; _ = p.update(position: pos, playing: true)                             // seek back
+    let e = p.finish()
+    check(e.map { abs($0.seconds - 8) < 0.05 } ?? false, "listening: pause and seeks are not counted (\(e.map { String($0.seconds) } ?? "-") s)")
+}
+// Browse and M3U (LibraryToolsTests.cs essentials), isolated temp folder.
+do {
+    let dir = NSTemporaryDirectory() + "faemyr-selftest-m3u-" + UUID().uuidString
+    try FileManager.default.createDirectory(atPath: dir + "/Music/Artist/Album", withIntermediateDirectories: true)
+    func t(_ name: String, genre: String, year: String, composer: String = "") -> Track {
+        let x = Track(); x.path = dir + "/Music/Artist/Album/" + name; x.title = name; x.artist = "Artist"; x.albumArtist = "Artist"; x.album = "Album"; x.seconds = 181
+        x.fields = [MetadataField("Vorbis / GENRE", genre), MetadataField("Vorbis / DATE", year)] + (composer.isEmpty ? [] : [MetadataField("Vorbis / COMPOSER", composer)]); return x
+    }
+    let lib = [t("01 Bir.flac", genre: "Rock", year: "1999", composer: "Ilık"), t("02 İki.flac", genre: "rock; Pop", year: "2004"), t("03 Üç.flac", genre: "", year: "")]
+    let genres = LibraryBrowser.genres(lib)
+    check(genres.map(\.name) == ["Pop", "Rock", "Tür bilgisi olmayanlar"] || genres.map(\.name) == ["Pop", "Rock", "Tracks without a genre"], "browse: genres merge spelling variants, unknown last (\(genres.map(\.name)))")
+    check(LibraryBrowser.years(lib).map(\.key) == ["2004", "1999", LibraryBrowser.unknown], "browse: years newest first, unknown last")
+    let top = LibraryBrowser.folders(lib, parent: "", roots: [dir + "/Music"])
+    check(top.count == 1 && top[0].hasChildren && LibraryBrowser.folders(lib, parent: top[0].key, roots: [dir + "/Music"]).first?.name == "Artist", "browse: folders start at the library root and drill down")
+    var err = ""; let q = TrackQuery.compile("genre:pop composer:ilik folder:Album", nil, &err)
+    check(err.isEmpty && lib.filter(q).isEmpty && lib.filter(TrackQuery.compile("composer:ILIK", nil, &err)).count == 1, "query: genre:, composer:, folder: rules")
+    // Import: relative, absolute, file://, Windows path tail, BOM, a stream and a missing file.
+    let m3u = dir + "/list.m3u8"
+    let body = "#EXTM3U\n#EXTINF:181,Artist - Bir\nMusic/Artist/Album/01 Bir.flac\n" + lib[1].path + "\n" + URL(fileURLWithPath: lib[2].path).absoluteString + "\nD:\\Old\\Album\\01 Bir.flac\nhttp://radio.example/stream\nMusic/Missing.flac\n"
+    try (Data([0xEF, 0xBB, 0xBF]) + Data(body.utf8)).write(to: URL(fileURLWithPath: m3u))
+    let r = try M3u.read(m3u, library: lib)
+    check(r.matched == lib.map(\.path) && r.duplicates == 1 && r.unmatched.count == 2, "m3u: relative, absolute, file:// and BOM read; duplicate once; stream and missing reported (\(r.unmatched))")
+    // Legacy Turkish code page .m3u.
+    let legacy = dir + "/eski.m3u"
+    try ("Music/Artist/Album/02 İki.flac\n".data(using: .windowsCP1254)!).write(to: URL(fileURLWithPath: legacy))
+    check((try M3u.read(legacy, library: lib)).matched == [lib[1].path], "m3u: non-UTF-8 .m3u read with the legacy code page")
+    // Round trip: export (relative), import, same order; CUE tracks are skipped.
+    let cue = Track(); cue.path = dir + "/x.cue#1"; cue.cueSheetPath = dir + "/x.cue"; cue.title = "Cue"
+    let order = [lib[2], lib[0], cue, lib[1]]
+    let out = dir + "/export.m3u8"
+    let w = try M3u.write(order, to: out, relative: true)
+    let text = String(decoding: FileManager.default.contents(atPath: out)!, as: UTF8.self)
+    check(w.written == 3 && w.skipped == 1 && text.hasPrefix("#EXTM3U\n#EXTINF:181,Artist - 03 Üç.flac\nMusic/Artist/Album/03"), "m3u: export writes #EXTINF and relative paths as UTF-8, skips CUE")
+    check((try M3u.read(out, library: lib)).matched == [lib[2].path, lib[0].path, lib[1].path], "m3u: export → import keeps the track order")
+    try? FileManager.default.removeItem(atPath: dir)
+}
 // Album quality tiers (AlbumQualityTests.cs essentials)
 do {
     func t(_ codec: String, _ bits: Int, _ rate: Int) -> Track { let x = Track(); x.codec = codec; x.bits = bits; x.sampleRate = rate; x.path = "/a." + codec; return x }

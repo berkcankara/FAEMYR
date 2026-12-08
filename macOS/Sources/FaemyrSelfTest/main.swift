@@ -739,6 +739,58 @@ do {
     check(!entries.contains("scrobble-settings") && !entries.contains("favorites") && !entries.contains("library.db") && !entries.contains("backups"), "diagnostics: no accounts, favourites, database or backups")
     check(!all.contains("Secret") && !all.contains(NSHomeDirectory()) && all.contains("bit-perfect") && all.contains("flac: 1") && all.contains("96 kHz: 1"), "diagnostics: redacted, signal path and format counts present")
 }
+// Settings window (SettingsWindowTests.cs essentials): nine categories, every setting the app reads has exactly one
+// row and search finds it in Turkish and English. Keys come from encoding the real preference types.
+do {
+    func keys<T: Encodable>(_ file: String, _ value: T) -> [String] {
+        let data = try! PlayerJson.encoder.encode(value)
+        let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return dict.keys.map { file + ":" + $0 }
+    }
+    var ui = InterfacePreferences(); ui.visualizerMode = 0; ui.rightPanelWidth = 364
+    var look = AppearancePreferences(); look.accent = "#FFFFFF"; look.playingColor = "#FFFFFF"
+    var audio = AudioPreferences(); audio.deviceId = "x"
+    var update = UpdatePreferences(); update.lastCheck = Date(); update.latest = "1"; update.skipped = "1"
+    var scrobble = ScrobbleSettings(); scrobble.lastFmUser = "a"; scrobble.lastFmSession = "a"; scrobble.lastFmReconnect = false; scrobble.listenBrainzUser = "a"; scrobble.listenBrainzToken = "a"
+    var all = keys("interface-settings.json", ui) + keys("appearance.json", look) + keys("panel-settings.json", PanelPreferences()) + keys("signal-display.json", SignalDisplayPreferences())
+    all += keys("audio-settings.json", audio) + keys("playback-settings.json", PlaybackPreferences()) + keys("equalizer.json", EqualizerPreferences()) + keys("lyrics-settings.json", LyricsPreferences())
+    all += keys("artist-photo-settings.json", ArtistPhotoPreferences()) + keys("player-settings.json", PlayerPreferences()) + keys("tag-editing.json", TagEditingPreferences())
+    all += keys("update-settings.json", update) + keys("scrobble-settings.json", scrobble) + keys("visualizer.json", VisualizerPreferences()) + keys("album-sort.json", AlbumSortSettings())
+    all += ["theme.json:*", "language.json:*"]
+    let real = Set(all)
+    var owners: [String: [String]] = [:]
+    for e in SettingsCatalog.entries { for k in e.keys { owners[k, default: []].append(e.id) } }
+    let unreachable = real.filter { owners[$0] == nil && SettingsCatalog.notSettings[$0] == nil }.sorted()
+    let duplicated = owners.filter { $0.value.count > 1 }.map { $0.key + " → " + $0.value.joined(separator: ",") }.sorted()
+    let unknown = (Set(owners.keys).union(SettingsCatalog.notSettings.keys)).subtracting(real).sorted()
+    let both = Set(owners.keys).intersection(SettingsCatalog.notSettings.keys).sorted()
+    check(real.count > 120, "settings: \(real.count) preference keys enumerated from 17 files")
+    check(unreachable.isEmpty, "settings: every preference the app reads has a row" + (unreachable.isEmpty ? "" : " — unreachable: " + unreachable.joined(separator: ", ")))
+    check(duplicated.isEmpty, "settings: each preference is in exactly one row" + (duplicated.isEmpty ? "" : " — " + duplicated.joined(separator: "; ")))
+    check(unknown.isEmpty && both.isEmpty, "settings: catalog names only real keys, none both a row and an exception" + (unknown.isEmpty && both.isEmpty ? "" : " — " + (unknown + both).joined(separator: ", ")))
+    check(SettingsCatalog.categories.map(\.id) == ["general", "appearance", "layout", "player", "audio", "equalizer", "library", "accounts", "maintenance"], "settings: nine categories in the Windows order")
+    check(SettingsCatalog.categories.allSatisfy { c in !SettingsCatalog.groups(in: c.id).isEmpty } && SettingsCatalog.entries.allSatisfy { SettingsCatalog.group($0.group) != nil }
+          && SettingsCatalog.groups.allSatisfy { !SettingsCatalog.entries(in: $0.id).isEmpty }, "settings: no empty category or group, every row in a known group")
+    check(Set(SettingsCatalog.entries.map(\.id)).count == SettingsCatalog.entries.count, "settings: row ids are unique")
+    let missTr = SettingsCatalog.entries.filter { e in !SettingsCatalog.search(e.title).contains { $0.id == e.id } }.map(\.id)
+    let missEn = SettingsCatalog.entries.filter { e in let en = L.current == "en" ? e.displayTitle : { L.apply("en"); defer { L.apply("tr") }; return e.displayTitle }(); return !SettingsCatalog.search(en).contains { $0.id == e.id } }.map(\.id)
+    let untranslated = SettingsCatalog.entries.filter { e in L.apply("en"); defer { L.apply("tr") }; return e.displayTitle == e.title && e.title.unicodeScalars.contains { "çğıöşüÇĞİÖŞÜ".unicodeScalars.contains($0) } }.map(\.id)
+    check(missTr.isEmpty, "settings: every row is found by its Turkish title" + (missTr.isEmpty ? "" : " — " + missTr.joined(separator: ",")))
+    check(missEn.isEmpty && untranslated.isEmpty, "settings: every row has an English title and is found by it" + (missEn.isEmpty && untranslated.isEmpty ? "" : " — " + (missEn + untranslated).joined(separator: ",")))
+    check(Paths.resource("en", "json")?.lastPathComponent == "en.json" && L.inEnglish("Genel") == "General" && L.inEnglish("Görünüm") == "Appearance",
+          "localization: en.json (Windows table) and en-macos.json both load")
+    // Every visible Turkish text of the page (category, group, summary, details) has an English form.
+    let turkishLetters = "çğıöşüÇĞİÖŞÜ".unicodeScalars
+    let sameInEnglish: Set<String> = ["Scrobbling", "Last.fm", "ListenBrainz", "Crossfade", "ReplayGain", "Hog Mode", "AirPlay", "FFmpeg"]
+    func needsEnglish(_ s: String) -> Bool { !s.isEmpty && L.inEnglish(s) == s && !sameInEnglish.contains(s) && (s.unicodeScalars.contains { turkishLetters.contains($0) } || s.split(separator: " ").count <= 3) }
+    var noEnglish = SettingsCatalog.categories.flatMap { [$0.title, $0.summary] }.filter(needsEnglish) + SettingsCatalog.groups.map(\.title).filter(needsEnglish)
+    noEnglish += SettingsCatalog.entries.flatMap { e in L.apply("en"); defer { L.apply("tr") }; return [e.displaySummary == e.summary ? e.summary : "", e.displayDetails == e.details ? e.details : ""].filter(needsEnglish) }
+    check(noEnglish.isEmpty, "settings: every category, group, summary and details text has an English form" + (noEnglish.isEmpty ? "" : " — " + noEnglish.prefix(40).joined(separator: " | ")))
+    check(SettingsCatalog.search("crossfade").map(\.id).contains("crossfade") && SettingsCatalog.search("bit-perfect").count >= 3 && SettingsCatalog.search("qqqzzz").isEmpty, "settings: search by summary words and no false matches")
+    check(SettingsCatalog.search("kaydırma").contains { $0.id == "autoHideScrollbars" } && SettingsCatalog.search("scroll bars").contains { $0.id == "autoHideScrollbars" }, "settings: search reaches rows inside Advanced (TR and EN)")
+    check(SettingsCatalog.search("ekolayzır kapalı").contains { $0.id == "eqEnabled" } && SettingsCatalog.search("Keychain").contains { $0.id == "listenbrainz" }, "settings: multi-word and English summary search")
+    check(SettingsCatalog.resolve("panel") == ("layout", "panel") && SettingsCatalog.resolve("audio") == ("audio", "") && SettingsCatalog.resolve("bogus") == ("general", ""), "settings: older section names open the category that holds them")
+}
 if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--bio" {
     for lang in ["tr", "en"] {
         let bio = try await ArtistBiographyService.shared.get(CommandLine.arguments[2], lang)

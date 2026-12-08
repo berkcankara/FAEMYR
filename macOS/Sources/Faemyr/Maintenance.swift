@@ -193,114 +193,88 @@ enum LicenceText {
     @MainActor static var windows: [NSPanel] = []
 }
 
-// MARK: - Settings page
+// MARK: - Settings rows (Settings → Bakım)
 
-struct MaintenanceSettings: View {
+let maintenanceDate: DateFormatter = { let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short; return f }()
+func maintenanceDateText(_ d: Date) -> String { maintenanceDate.locale = L.locale; return maintenanceDate.string(from: d) }
+
+struct UpdateControl: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
-    @Local private var updateNote: String?
-    @Local private var backupNote: String?
-    @Local private var diagnosticsNote: String?
+    @Local private var note: String?
+    @Local private var busy = false
+
+    var status: String {
+        let _ = model.maintenanceRevision
+        var lines = [trn("Bu sürüm: {0} (macOS önizleme)", AppBrand.version)]
+        if let v = model.availableUpdate { lines.append(trn("Yeni sürüm: Faemyr {0}", v)) }
+        else if model.updatePrefs.lastCheck != nil { lines.append(tr("Faemyr güncel.")) }
+        if let last = model.updatePrefs.lastCheck { lines.append(trn("Son denetim: {0}", maintenanceDateText(last))) }
+        if let s = model.updatePrefs.skipped { lines.append(trn("Atlanan sürüm: {0}", s)) }
+        return lines.joined(separator: "\n")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(status + (note.map { "\n" + $0 } ?? "")).font(.system(size: 12.5)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button(tr("Şimdi kontrol et")) { run { note = await model.checkForUpdates() } }.buttonStyle(FButtonStyle()).disabled(busy)
+                if model.availableUpdate != nil {
+                    Button(tr("İndir ve doğrula")) { run { note = await model.downloadUpdate() } }
+                        .buttonStyle(FButtonStyle(background: theme.accent, foreground: theme.onAccent)).disabled(busy)
+                    Button(tr("Sürüm notları")) { if let u = URL(string: model.update?.pageURL ?? UpdateChecker.releasesPage) { NSWorkspace.shared.open(u) } }.buttonStyle(FButtonStyle())
+                    Button(tr("Bu sürümü atla")) { model.skipUpdate() }.buttonStyle(FButtonStyle())
+                }
+            }
+        }
+    }
+    func run(_ work: @escaping @MainActor () async -> Void) { busy = true; Task { @MainActor in await work(); busy = false } }
+}
+
+struct BackupControl: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    @Local private var note: String?
     @Local private var busy = false
     @Local private var backups: [BackupInfo] = []
     @Local private var selected: String?
     @Local private var confirmRestore = false
 
-    static var date: DateFormatter { let f = DateFormatter(); f.locale = L.locale; f.dateStyle = .medium; f.timeStyle = .short; return f }
-
-    var updateDescription: String {
-        let _ = model.maintenanceRevision
-        var lines = [trn("Bu sürüm: {0} (macOS önizleme)", AppBrand.version)]
-        if let v = model.availableUpdate { lines.append(trn("Yeni sürüm: Faemyr {0}", v)) }
-        else if model.updatePrefs.lastCheck != nil { lines.append(tr("Faemyr güncel.")) }
-        if let last = model.updatePrefs.lastCheck { lines.append(trn("Son denetim: {0}", Self.date.string(from: last))) }
-        if let s = model.updatePrefs.skipped { lines.append(trn("Atlanan sürüm: {0}", s)) }
-        return lines.joined(separator: "\n")
-    }
-
-    func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 12.5)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
-    }
-
     var body: some View {
-        @Bindable var model = model
         let _ = model.maintenanceRevision
-        VStack(alignment: .leading, spacing: 12) {
-            SettingsHeading(title: tr("Bakım"), subtitle: tr("Güncellemeler, yedekler, tanılama ve lisanslar"))
-
-            SettingsGroup(title: tr("Güncellemeler")) {
-                FSwitch(title: tr("Güncellemeleri günde bir kez denetle"), isOn: Binding(get: { model.updatePrefs.autoCheck }, set: { v in
-                    model.updatePrefs.autoCheck = v; model.updatePrefs.save(); model.maintenanceRevision += 1
-                }))
-                note(tr("Yalnızca GitHub'daki Faemyr sürüm listesi okunur; senin, arşivinin ya da Mac'inin hiçbir bilgisi gönderilmez. Bir macOS paketi ve SHA256SUMS.txt içermeyen sürümler (ör. yalnızca Windows için olanlar) gösterilmez. İndirilen paket sağlama toplamıyla doğrulanır; Faemyr hiçbir şeyi kendiliğinden kurmaz."))
-                note(updateDescription + (updateNote.map { "\n" + $0 } ?? ""))
-                HStack(spacing: 8) {
-                    Button(tr("Şimdi kontrol et")) { run { updateNote = await model.checkForUpdates() } }.buttonStyle(FButtonStyle()).disabled(busy)
-                    if model.availableUpdate != nil {
-                        Button(tr("İndir ve doğrula")) { run { updateNote = await model.downloadUpdate() } }
-                            .buttonStyle(FButtonStyle(background: theme.accent, foreground: theme.onAccent)).disabled(busy)
-                        Button(tr("Sürüm notları")) { if let u = URL(string: model.update?.pageURL ?? UpdateChecker.releasesPage) { NSWorkspace.shared.open(u) } }.buttonStyle(FButtonStyle())
-                        Button(tr("Bu sürümü atla")) { model.skipUpdate() }.buttonStyle(FButtonStyle())
+        VStack(alignment: .leading, spacing: 10) {
+            if DataBackup.restorePending() {
+                Text(tr("Bir geri yükleme bekliyor; Faemyr yeniden açıldığında uygulanacak.")).font(.system(size: 12.5)).foregroundStyle(theme.accent)
+            }
+            VStack(spacing: 0) {
+                if backups.isEmpty { Text(tr("Henüz yedek yok.")).font(.system(size: 12.5)).foregroundStyle(theme.muted).padding(10).frame(maxWidth: .infinity, alignment: .leading) }
+                ForEach(backups) { b in
+                    let active = selected == b.path
+                    HStack {
+                        Text(maintenanceDateText(b.created)).font(.system(size: 13, weight: active ? .semibold : .regular))
+                        Text("v" + b.version + " · " + reasonLabel(b.reason) + (b.fromWindows ? " · Windows" : "")).font(.system(size: 12)).foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
+                        Spacer()
+                        Text(ByteCountFormatter.string(fromByteCount: b.bytes, countStyle: .file)).font(.system(size: 12)).foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
                     }
+                    .foregroundStyle(active ? theme.onAccent : theme.ink)
+                    .padding(.horizontal, 12).frame(height: 34)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(active ? theme.accent : Color.clear))
+                    .contentShape(Rectangle())
+                    .onTapGesture { selected = b.path }
+                    .accessibilityElement(children: .combine).accessibilityAddTraits(active ? [.isSelected, .isButton] : .isButton)
                 }
             }
-
-            SettingsGroup(title: tr("Yedekler")) {
-                note(trn("Her gün ve her sürüm değişikliğinde arşiv veritabanı (puanlar, çalma sayıları), favoriler, çalma listeleri, dinleme geçmişi ve günlüğü, kuyruk, etiket düzenlemeleri, scrobble ayarları ve tüm ayarlar sıkıştırılarak yedeklenir. Son {0} yedek tutulur. Kapaklar, şarkı sözleri ve diğer önbellekler yedeklenmez; ListenBrainz token'ı Anahtar Zinciri'nde kalır ve yedeğe girmez.", DataBackup.keep))
-                if DataBackup.restorePending() {
-                    note(tr("Bir geri yükleme bekliyor; Faemyr yeniden açıldığında uygulanacak."))
-                }
-                VStack(spacing: 0) {
-                    if backups.isEmpty { note(tr("Henüz yedek yok.")).padding(10).frame(maxWidth: .infinity, alignment: .leading) }
-                    ForEach(backups) { b in
-                        let active = selected == b.path
-                        HStack {
-                            Text(Self.date.string(from: b.created)).font(.system(size: 13, weight: active ? .semibold : .regular))
-                            Text("v" + b.version + " · " + reasonLabel(b.reason) + (b.fromWindows ? " · Windows" : "")).font(.system(size: 12)).foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
-                            Spacer()
-                            Text(ByteCountFormatter.string(fromByteCount: b.bytes, countStyle: .file)).font(.system(size: 12)).foregroundStyle(active ? theme.onAccent.opacity(0.85) : theme.muted)
-                        }
-                        .foregroundStyle(active ? theme.onAccent : theme.ink)
-                        .padding(.horizontal, 12).frame(height: 34)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(active ? theme.accent : Color.clear))
-                        .contentShape(Rectangle())
-                        .onTapGesture { selected = b.path }
-                        .accessibilityElement(children: .combine).accessibilityAddTraits(active ? [.isSelected, .isButton] : .isButton)
-                    }
-                }
-                .padding(4).background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.control))
-                HStack(spacing: 8) {
-                    Button(tr("Şimdi yedekle")) { run { backupNote = await model.backupNow("manual"); await reload() } }.buttonStyle(FButtonStyle()).disabled(busy)
-                    Button(tr("Seçili yedeği geri yükle") + "…") { confirmRestore = true }.buttonStyle(FButtonStyle()).disabled(busy || selected == nil)
-                    Button(tr("Yedek klasörünü aç")) {
-                        try? FileManager.default.createDirectory(atPath: DataBackup.folder(), withIntermediateDirectories: true)
-                        NSWorkspace.shared.open(URL(fileURLWithPath: DataBackup.folder()))
-                    }.buttonStyle(FButtonStyle())
-                    if DataBackup.restorePending() { Button(tr("Geri yüklemeyi iptal et")) { DataBackup.cancelRestore(); model.maintenanceRevision += 1 }.buttonStyle(FButtonStyle()) }
-                }
-                if let backupNote { note(backupNote) }
+            .padding(4).background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.control))
+            HStack(spacing: 8) {
+                Button(tr("Şimdi yedekle")) { busy = true; Task { @MainActor in note = await model.backupNow("manual"); await reload(); busy = false } }.buttonStyle(FButtonStyle()).disabled(busy)
+                Button(tr("Seçili yedeği geri yükle") + "…") { confirmRestore = true }.buttonStyle(FButtonStyle()).disabled(busy || selected == nil)
+                Button(tr("Yedek klasörünü aç")) {
+                    try? FileManager.default.createDirectory(atPath: DataBackup.folder(), withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(URL(fileURLWithPath: DataBackup.folder()))
+                }.buttonStyle(FButtonStyle())
+                if DataBackup.restorePending() { Button(tr("Geri yüklemeyi iptal et")) { DataBackup.cancelRestore(); model.maintenanceRevision += 1 }.buttonStyle(FButtonStyle()) }
             }
-
-            SettingsGroup(title: tr("Tanılama")) {
-                note(tr("Bir sorunu bildirirken eklemek için bir ZIP dosyası hazırlar: sürümler, ses aygıtları ve sinyal yolu, arşivin biçim istatistikleri, davranış ayarları (token'sız) ve hata günlüğü. Kaydetmeden önce içeriği gösterilir; hiçbir yere yüklenmez."))
-                HStack(spacing: 8) {
-                    Button(tr("Tanılama paketini kaydet") + "…") { run { if let n = await model.saveDiagnostics() { diagnosticsNote = n } } }.buttonStyle(FButtonStyle()).disabled(busy)
-                    Button(tr("Günlük klasörünü aç")) {
-                        try? FileManager.default.createDirectory(atPath: ErrorLog.folder, withIntermediateDirectories: true)
-                        NSWorkspace.shared.open(URL(fileURLWithPath: ErrorLog.folder))
-                    }.buttonStyle(FButtonStyle())
-                }
-                if let diagnosticsNote { note(diagnosticsNote) }
-            }
-
-            SettingsGroup(title: tr("Hakkında ve lisanslar")) {
-                note(trn("Faemyr {0} · macOS önizleme. Faemyr'ın kendi kodu Faemyr lisansıyla dağıtılır; standart macOS paketi üçüncü taraf kod içermez. İsteğe bağlı FFmpeg yardımcılarıyla derlenen paketlerde LGPL lisans metni ve kaynak kodu teklifi de bulunur.", AppBrand.version))
-                HStack(spacing: 8) {
-                    Button(tr("Faemyr lisansı")) { LicenceText.show(tr("Faemyr lisansı"), LicenceText.licence) }.buttonStyle(FButtonStyle())
-                    Button(tr("Üçüncü taraf bildirimleri")) { LicenceText.show(tr("Üçüncü taraf bildirimleri"), LicenceText.notices) }.buttonStyle(FButtonStyle())
-                    if let folder = LicenceText.licenceFolder { Button(tr("Lisans klasörünü aç")) { NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("LICENSE.txt")]) }.buttonStyle(FButtonStyle()) }
-                }
-            }
+            if let note { Text(note).font(.system(size: 12.5)).foregroundStyle(theme.muted) }
         }
         .task(id: model.maintenanceRevision) { await reload() }
         .alert("Faemyr", isPresented: $confirmRestore) {
@@ -313,7 +287,7 @@ struct MaintenanceSettings: View {
 
     var restoreMessage: String {
         guard let b = backups.first(where: { $0.path == selected }) else { return "" }
-        var text = trn("{0} tarihli yedek geri yüklensin mi? Çalma durdurulur ve Faemyr yeniden başlar. Şu anki durum önce ayrıca yedeklenir; bu yedekte olmayan dosyalar olduğu gibi kalır.", Self.date.string(from: b.created))
+        var text = trn("{0} tarihli yedek geri yüklensin mi? Çalma durdurulur ve Faemyr yeniden başlar. Şu anki durum önce ayrıca yedeklenir; bu yedekte olmayan dosyalar olduğu gibi kalır.", maintenanceDateText(b.created))
         if b.fromWindows {
             text += "\n\n" + tr("Bu yedek Windows'ta alınmış. Yalnızca dosya yolu içermeyen ayarlar, ekolayzır, “şu an dinleniyor” tercihi ve dinleme günlüğü geri yüklenir. Windows'taki ListenBrainz ve Last.fm bağlantıları ile gönderilmeyi bekleyen dinlemeler taşınmaz; bu Mac'teki hesap bağlantısı olduğu gibi kalır. Arşiv veritabanı (puanlar, çalma sayıları), çalma listeleri, favoriler, kuyruk, dinleme geçmişi ve etiket düzenlemeleri Windows yollarına bağlı olduğu için atlanır; bu Mac'teki halleri korunur.")
         }
@@ -334,9 +308,33 @@ struct MaintenanceSettings: View {
         backups = list
         if let s = selected, !list.contains(where: { $0.path == s }) { selected = nil }
     }
+}
 
-    func run(_ work: @escaping @MainActor () async -> Void) {
-        busy = true
-        Task { @MainActor in await work(); busy = false }
+struct DiagnosticsControl: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    @Local private var note: String?
+    @Local private var busy = false
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            HStack(spacing: 8) {
+                Button(tr("Tanılama paketini kaydet") + "…") { busy = true; Task { @MainActor in if let n = await model.saveDiagnostics() { note = n }; busy = false } }.buttonStyle(FButtonStyle()).disabled(busy)
+                Button(tr("Günlük klasörünü aç")) {
+                    try? FileManager.default.createDirectory(atPath: ErrorLog.folder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(URL(fileURLWithPath: ErrorLog.folder))
+                }.buttonStyle(FButtonStyle())
+            }
+            if let note { Text(note).font(.system(size: 12)).foregroundStyle(theme.muted) }
+        }
+    }
+}
+
+struct LicenceControl: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(tr("Faemyr lisansı")) { LicenceText.show(tr("Faemyr lisansı"), LicenceText.licence) }.buttonStyle(FButtonStyle())
+            Button(tr("Üçüncü taraf bildirimleri")) { LicenceText.show(tr("Üçüncü taraf bildirimleri"), LicenceText.notices) }.buttonStyle(FButtonStyle())
+            if let folder = LicenceText.licenceFolder { Button(tr("Lisans klasörünü aç")) { NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("LICENSE.txt")]) }.buttonStyle(FButtonStyle()) }
+        }
     }
 }

@@ -20,6 +20,12 @@ public enum Paths {
     public static var resources: Bundle { Bundle.module }
     public static func resource(_ name: String, _ ext: String, subdirectory: String? = nil) -> URL? {
         let sub = subdirectory.map { "Resources/" + $0 } ?? "Resources"
+        // Build the path directly: Bundle's lookup treats "en" as a language and can return
+        // "en-macos.json" when asked for "en.json".
+        for base in [Bundle.module.bundleURL, Bundle.module.bundleURL.appendingPathComponent("Contents/Resources")] {
+            let url = base.appendingPathComponent(sub).appendingPathComponent(name + "." + ext)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
         return Bundle.module.url(forResource: name, withExtension: ext, subdirectory: sub)
     }
 }

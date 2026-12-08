@@ -18,6 +18,8 @@ public enum L {
     public static var locale: Locale { Locale(identifier: current == "en" ? "en_US" : "tr_TR") }
 
     public static func t(_ text: String) -> String { current == "en" ? (english[text] ?? text) : text }
+    /// The English text whatever the current language is (settings search matches both).
+    public static func inEnglish(_ text: String) -> String { english[text] ?? text }
 
     /// Translates a composed sentence by replacing every known literal fragment,
     /// which mirrors the interpolated-string handler used on Windows.

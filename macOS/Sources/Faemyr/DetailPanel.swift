@@ -179,19 +179,21 @@ struct AudioOutputPanel: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
     struct DeviceChoice: Hashable { let uid: String?; let name: String }
+    /// In Settings the row already names the control and says when it applies.
+    var inSettings = false
     var body: some View {
         let choices = [DeviceChoice(uid: nil, name: tr("macOS varsayılan aygıtı"))] + model.devices.map { DeviceChoice(uid: $0.uid, name: $0.name) }
         let modes = [0, 1, 2]
         VStack(alignment: .leading, spacing: 0) {
-            Text(tr("SES ÇIKIŞI")).font(theme.font(10)).foregroundStyle(theme.accent)
+            if !inSettings { Text(tr("SES ÇIKIŞI")).font(theme.font(10)).foregroundStyle(theme.accent) }
             FPicker(items: choices, label: { $0.name }, selection: Binding(get: { choices.first { $0.uid == (model.audioPrefs.automaticOutput ? nil : model.audioPrefs.deviceId) } ?? choices[0] },
                                                                            set: { model.audioPrefs.deviceId = $0.uid; if $0.uid != nil { model.audioPrefs.automaticOutput = false }; model.audioPrefs.save() }))
-                .padding(.top, 7).padding(.bottom, 12).help(tr("Ses çıkış aygıtı"))
+                .padding(.top, inSettings ? 0 : 7).padding(.bottom, 12).help(tr("Ses çıkış aygıtı"))
             FPicker(items: modes, label: { [tr("Core Audio · Paylaşımlı"), tr("Core Audio · Özel (örnekleme hızı eşleme)"), tr("Otomatik · En iyi uyum")][$0] },
                     selection: Binding(get: { model.audioPrefs.automaticOutput ? 2 : model.audioPrefs.exclusive ? 1 : 0 },
                                        set: { m in model.audioPrefs.automaticOutput = m == 2; model.audioPrefs.exclusive = m == 1; model.audioPrefs.save() }))
                 .padding(.bottom, 12)
-            Text(tr("Seçim bir sonraki oynatmada uygulanır.")).font(theme.font(10)).foregroundStyle(theme.muted)
+            if !inSettings { Text(tr("Seçim bir sonraki oynatmada uygulanır.")).font(theme.font(10)).foregroundStyle(theme.muted) }
             Button(tr("Aygıtları yenile")) { model.devices = AudioDevices.outputs() }
                 .buttonStyle(FButtonStyle(padding: EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))).font(theme.font(11)).padding(.top, 8)
         }

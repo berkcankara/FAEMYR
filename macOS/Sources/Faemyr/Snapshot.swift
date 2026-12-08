@@ -16,6 +16,13 @@ import FaemyrCore
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let model = AppModel()
+        if view == "verify-settings" {
+            // Every catalog row must have a control (an empty one for information rows).
+            let controls = SettingControls(model: model, draft: EqualizerDraft(model))
+            let missing = SettingsCatalog.entries.filter { controls.make($0.id) == nil }.map(\.id)
+            print(missing.isEmpty ? "settings controls: all \(SettingsCatalog.entries.count) rows have a control" : "settings controls missing: " + missing.joined(separator: ", "))
+            exit(missing.isEmpty ? 0 : 1)
+        }
         Task { @MainActor in
             for _ in 0..<300 where !model.libraryReady || model.scanning { try? await Task.sleep(nanoseconds: 100_000_000) }
             if args.contains("--play"), let first = AlbumDiscs.order(model.library.filter { $0.albumKey == (model.library.first?.albumKey ?? "") }).first {
@@ -38,7 +45,7 @@ import FaemyrCore
             let albumTracks = AlbumDiscs.order(model.library.filter { $0.albumKey == (model.library.first?.albumKey ?? "") })
             let root: AnyView
             switch view {
-            case "settings": root = AnyView(SettingsView(close: { _ in }).environment(model))
+            case "settings": root = AnyView(SettingsView(close: { _ in }, initialQuery: value("--settings-search") ?? "", initialJump: value("--jump") ?? "").environment(model).environment(EqualizerDraft(model)))
             case "tageditor": root = AnyView(TagEditorView(tracks: args.contains("--single") ? Array(albumTracks.prefix(1)) : albumTracks, close: {}).environment(model).environment(\.theme, model.theme))
             case "taghistory": root = AnyView(TagHistoryView(close: {}).environment(model).environment(\.theme, model.theme))
             case "coversearch": root = AnyView(CoverSearchView(albumKey: albumTracks.first?.albumKey ?? "", album: albumTracks.first?.album ?? "", artist: albumTracks.first?.albumArtist ?? "", close: {}).environment(model).environment(\.theme, model.theme))

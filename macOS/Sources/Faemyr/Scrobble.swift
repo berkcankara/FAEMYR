@@ -2,14 +2,35 @@ import SwiftUI
 import AppKit
 import FaemyrCore
 
-// Settings → Hesaplar (ScrobbleView.cs). Changes here apply at once, like Windows.
+// Settings → Hesaplar (ScrobbleView.cs) row controls. Changes here apply at once, like Windows.
 
-struct ScrobbleSettingsView: View {
+struct ScrobbleNowPlayingControl: View {
+    @Environment(AppModel.self) var model
+    @Local private var on = true
+    var body: some View {
+        RowSwitch(isOn: Binding(get: { on }, set: { v in on = v; let c = model.scrobbler; Task { await c.setNowPlaying(v) } }),
+                  label: tr("Çalmaya başlayan parçayı “şu an dinleniyor” olarak da bildir"))
+            .task(id: model.scrobbleRevision) { on = await model.scrobbler.nowPlayingEnabled }
+    }
+}
+
+struct ScrobbleQueueControl: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.theme) var theme
+    @Local private var pending = 0
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(pending > 0 ? trn("{0:N0} dinleme gönderilmeyi bekliyor.", pending) : tr("Gönderilmeyi bekleyen dinleme yok.")).font(.system(size: 12)).foregroundStyle(theme.muted)
+            Button(tr("Şimdi gönder")) { let c = model.scrobbler; Task { await c.flush(); pending = await c.pendingCount } }.buttonStyle(FButtonStyle()).disabled(pending == 0)
+        }
+        .task(id: model.scrobbleRevision) { pending = await model.scrobbler.pendingCount }
+    }
+}
+
+struct ListenBrainzControl: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
     @Local private var status: ScrobbleStatus?
-    @Local private var pending = 0
-    @Local private var nowPlaying = true
     @Local private var token = ""
     @Local private var note: String?
     @Local private var busy = false
@@ -33,33 +54,10 @@ struct ScrobbleSettingsView: View {
 
     var body: some View {
         let _ = model.scrobbleRevision
-        VStack(alignment: .leading, spacing: 12) {
-            SettingsHeading(title: tr("Hesaplar"), subtitle: tr("Last.fm ve ListenBrainz scrobbling"))
-            Text(tr("Scrobbling")).font(.system(size: 17, weight: .bold))
-            VStack(alignment: .leading, spacing: 6) {
-                Text(tr("Ne gönderilir")).font(.system(size: 14, weight: .semibold))
-                Text(tr("Yalnızca dinlediğin parçanın bilgileri; dosya adları ve klasörler gönderilmez. Bir hesap bağlamadığın sürece hiçbir şey gönderilmez."))
-                    .font(.system(size: 12.5)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
-                Text(tr("30 saniyeden uzun bir parçanın yarısı ya da 4 dakikası (hangisi önce gelirse) dinlendiğinde: sanatçı, parça adı, albüm, albüm sanatçısı, parça numarası, süre, dosyada varsa MusicBrainz kimlikleri ve dinlemenin başladığı zaman. Dosya adları, klasörler, puanlar, favoriler ve arşivinle ilgili başka hiçbir bilgi gönderilmez. İnternet yokken dinlemeler bu bilgisayarda sırada bekler ve bağlantı gelince gönderilir."))
-                    .font(.system(size: 12)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            FSwitch(title: tr("Çalmaya başlayan parçayı “şu an dinleniyor” olarak da bildir"), isOn: Binding(get: { nowPlaying }, set: { v in
-                nowPlaying = v; let c = model.scrobbler; Task { await c.setNowPlaying(v) }
-            }))
-            Text(tr("Profilinde parça çalarken görünür; kalıcı bir kayıt oluşturmaz.")).font(.system(size: 12)).foregroundStyle(theme.muted)
-            HStack(spacing: 12) {
-                Button(tr("Şimdi gönder")) { let c = model.scrobbler; Task { await c.flush(); await reload() } }.buttonStyle(FButtonStyle()).disabled(pending == 0)
-                Text(pending > 0 ? trn("{0:N0} dinleme gönderilmeyi bekliyor.", pending) : tr("Gönderilmeyi bekleyen dinleme yok.")).font(.system(size: 12)).foregroundStyle(theme.muted)
-            }.padding(.top, 4)
-
-            Text("Last.fm").font(.system(size: 17, weight: .bold)).padding(.top, 14)
-            Text(tr("Bu macOS derlemesinde Last.fm API anahtarı yok; Last.fm bağlantısı kullanılamaz. Last.fm'e gönderim Windows sürümünde kullanılabilir."))
-                .font(.system(size: 12.5)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
-
-            Text("ListenBrainz").font(.system(size: 17, weight: .bold)).padding(.top, 14)
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 SecureField("", text: $token, prompt: Text(tr("ListenBrainz kullanıcı token'ı")).foregroundStyle(theme.muted.opacity(0.65)))
-                    .textFieldStyle(.plain).font(theme.font(14)).padding(.horizontal, 12).frame(width: 320, height: 38)
+                    .textFieldStyle(.plain).font(theme.font(14)).padding(.horizontal, 12).frame(width: 300, height: 38)
                     .background(RoundedRectangle(cornerRadius: theme.buttonRadius).fill(theme.control))
                     .accessibilityLabel(tr("ListenBrainz kullanıcı token'ı"))
                 Button(tr("Bağla")) { connect() }.buttonStyle(FButtonStyle(background: theme.accent, foreground: theme.onAccent)).disabled(busy || !model.scrobbler.network)
@@ -68,21 +66,16 @@ struct ScrobbleSettingsView: View {
             }
             Text(description + (note.map { "\n" + $0 } ?? "")).font(.system(size: 12.5)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 .help(status?.detail ?? "")
-            Text(tr("Kullanıcı token'ını ListenBrainz'de ayarlar sayfasında bulursun. Token bu Mac'te Anahtar Zinciri'nde saklanır; dosyaya yazılmaz. ListenBrainz'e gönderilen dinlemeler herkese açıktır. Bağlantıyı kesmek token'ı ve bu hesap için bekleyen dinlemeleri siler."))
+            Text(tr("Kullanıcı token'ını ListenBrainz'de ayarlar sayfasında bulursun. Bağlantıyı kesmek token'ı ve bu hesap için bekleyen dinlemeleri siler."))
                 .font(.system(size: 12)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
         }
-        .task(id: model.scrobbleRevision) { await reload() }
+        .task(id: model.scrobbleRevision) { status = await model.scrobbler.status() }
         .alert("Faemyr", isPresented: $confirmDisconnect) {
             Button(tr("Bağlantıyı kes"), role: .destructive) { let c = model.scrobbler; Task { await c.disconnect(); note = nil; await model.refreshScrobbleState() } }
             Button(tr("Vazgeç"), role: .cancel) {}
         } message: {
             Text(tr("ListenBrainz bağlantısı bu bilgisayardan kaldırılsın mı?") + ((status?.pending ?? 0) > 0 ? " " + trn("Bu hesap için bekleyen {0:N0} dinleme silinir.", status?.pending ?? 0) : ""))
         }
-    }
-
-    func reload() async {
-        let c = model.scrobbler
-        status = await c.status(); pending = await c.pendingCount; nowPlaying = await c.nowPlayingEnabled
     }
 
     func connect() {

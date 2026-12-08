@@ -241,8 +241,70 @@ public enum DataBackup {
     }
 
     struct Manifest: Codable {
+        var app: String? = AppBrand.name
         var created: Date; var version: String?; var reason: String?; var files: [String] = []
-        enum CodingKeys: String, CodingKey { case created = "Created", version = "Version", reason = "Reason", files = "Files" }
+        enum CodingKeys: String, CodingKey { case app = "App", created = "Created", version = "Version", reason = "Reason", files = "Files" }
+    }
+
+    /// A restore never trusts the archive: the central directory is read here (not by an extractor) and the whole
+    /// backup is refused if any entry is not a plain top-level data file named in its own manifest.
+    public static let maxRestoreBytes: Int64 = 2 * 1024 * 1024 * 1024
+    public struct ZipEntry: Sendable { public let name: String; public let size: Int64; public let mode: UInt32; public let unix: Bool }
+
+    public static func zipEntries(_ path: String) throws -> [ZipEntry] {
+        func bad(_ why: String) -> Error { MetadataError.message(tr("Bu dosya geçerli bir Faemyr yedeği değil.") + " (" + why + ")") }
+        guard let h = FileHandle(forReadingAtPath: path) else { throw bad("unreadable") }
+        defer { try? h.close() }
+        let length = try h.seekToEnd()
+        guard length >= 22 else { throw bad("too short") }
+        let tailLength = min(length, 22 + 65535)
+        try h.seek(toOffset: length - tailLength)
+        let tail = [UInt8](h.readData(ofLength: Int(tailLength)))
+        func u16(_ b: [UInt8], _ i: Int) -> Int { Int(b[i]) | Int(b[i + 1]) << 8 }
+        func u32(_ b: [UInt8], _ i: Int) -> Int64 { Int64(b[i]) | Int64(b[i + 1]) << 8 | Int64(b[i + 2]) << 16 | Int64(b[i + 3]) << 24 }
+        guard let eocd = stride(from: tail.count - 22, through: 0, by: -1).first(where: { tail[$0] == 0x50 && tail[$0 + 1] == 0x4b && tail[$0 + 2] == 5 && tail[$0 + 3] == 6 }) else { throw bad("no directory") }
+        let count = u16(tail, eocd + 10), size = u32(tail, eocd + 12), offset = u32(tail, eocd + 16)
+        guard count != 0xFFFF, size != 0xFFFF_FFFF, offset != 0xFFFF_FFFF, offset + size <= length, count <= 256 else { throw bad("unsupported directory") }
+        try h.seek(toOffset: UInt64(offset))
+        let cd = [UInt8](h.readData(ofLength: Int(size)))
+        guard cd.count == Int(size) else { throw bad("truncated") }
+        var entries: [ZipEntry] = []; var i = 0
+        for _ in 0..<count {
+            guard i + 46 <= cd.count, cd[i] == 0x50, cd[i + 1] == 0x4b, cd[i + 2] == 1, cd[i + 3] == 2 else { throw bad("broken directory") }
+            let host = cd[i + 5], compressed = u32(cd, i + 20), plain = u32(cd, i + 24)
+            let nameLength = u16(cd, i + 28), extra = u16(cd, i + 30), comment = u16(cd, i + 32)
+            let attributes = UInt32(truncatingIfNeeded: u32(cd, i + 38))
+            guard compressed != 0xFFFF_FFFF, plain != 0xFFFF_FFFF, i + 46 + nameLength <= cd.count else { throw bad("unsupported entry") }
+            let name = String(decoding: cd[(i + 46)..<(i + 46 + nameLength)], as: UTF8.self)
+            entries.append(ZipEntry(name: name, size: plain, mode: attributes >> 16, unix: host == 3))
+            i += 46 + nameLength + extra + comment
+        }
+        return entries
+    }
+
+    /// Checks a backup before anything is extracted or written. Returns its manifest.
+    static func validateBackup(_ path: String) throws -> Manifest {
+        func bad(_ why: String) -> Error { MetadataError.message(tr("Bu dosya geçerli bir Faemyr yedeği değil.") + " (" + why + ")") }
+        let entries = try zipEntries(path)
+        var total: Int64 = 0; var seen = Set<String>()
+        for e in entries {
+            let n = e.name
+            if n.isEmpty || n.hasPrefix("/") || n.contains("\\") || n.contains("/") || n == "." || n == ".." || n.hasPrefix(".") || n.contains("\0") { throw bad("unsafe name: " + n) }
+            if n.split(separator: ":").count > 1 { throw bad("unsafe name: " + n) }
+            if e.unix && (e.mode & 0o170000) != 0 && (e.mode & 0o170000) != 0o100000 { throw bad("not a plain file: " + n) }
+            if !seen.insert(n.lowercased()).inserted { throw bad("duplicate entry: " + n) }
+            total += e.size
+            if e.size > maxRestoreBytes || total > maxRestoreBytes { throw bad("too large") }
+        }
+        guard seen.contains("manifest.json") else { throw bad("no manifest") }
+        guard let raw = try? tool("/usr/bin/unzip", ["-p", path, "manifest.json"]), raw.count < 1_000_000,
+              let manifest = try? PlayerJson.decoder.decode(Manifest.self, from: raw) else { throw bad("unreadable manifest") }
+        // Windows backups (same files) carry no App field but use the same file name pattern.
+        let named = (path as NSString).lastPathComponent.lowercased().hasPrefix("faemyr-backup-")
+        guard manifest.app == AppBrand.name || (manifest.app == nil && named), !(manifest.version ?? "").isEmpty, !manifest.files.isEmpty else { throw bad("not a Faemyr manifest") }
+        let allowed = Set(manifest.files.filter { ["json", "jsonl", "db"].contains($0.pathExtLower) && !$0.contains("/") && !$0.hasPrefix(".") && $0 != "restore-pending.json" }.map { $0.lowercased() })
+        for n in seen where n != "manifest.json" && !allowed.contains(n) { throw bad("unexpected entry: " + n) }
+        return manifest
     }
     static func tool(_ path: String, _ args: [String]) throws -> Data {
         let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = args
@@ -313,6 +375,7 @@ public enum DataBackup {
     /// Restoring replaces files the running app holds open, so it happens at the next start, before anything loads.
     public static func scheduleRestore(_ backup: String, data: String = Paths.data) throws {
         guard backup.fileExists else { throw MetadataError.message(tr("Yedek bulunamadı.")) }
+        _ = try validateBackup(backup)
         try JSONSerialization.data(withJSONObject: ["Backup": backup]).write(to: URL(fileURLWithPath: marker(data)), options: .atomic)
     }
     public static func restorePending(_ data: String = Paths.data) -> Bool { marker(data).fileExists }
@@ -325,19 +388,32 @@ public enum DataBackup {
         guard let raw = FileManager.default.contents(atPath: m) else { return nil }
         try? FileManager.default.removeItem(atPath: m)
         guard let backup = (try? JSONSerialization.jsonObject(with: raw) as? [String: Any])?["Backup"] as? String, backup.fileExists else { return nil }
-        let stage = (folder(data) as NSString).appendingPathComponent(".restore-" + UUID().uuidString)
+        let stage = NSTemporaryDirectory() + "faemyr-restore-" + UUID().uuidString
         defer { try? FileManager.default.removeItem(atPath: stage) }
         do {
-            // Extract first, so pruning for the safety copy cannot remove the chosen backup.
-            try FileManager.default.createDirectory(atPath: stage, withIntermediateDirectories: true)
-            _ = try tool("/usr/bin/ditto", ["-x", "-k", backup, stage])
+            // 1. The archive is checked entry by entry before anything is extracted (zip-slip, links, size, manifest).
+            let manifest = try validateBackup(backup)
+            // 2. Extract into a fresh private folder (also before the safety copy, whose pruning could remove the
+            //    chosen backup) and check again what actually landed there.
+            try FileManager.default.createDirectory(atPath: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            _ = try tool("/usr/bin/ditto", ["-x", "-k", "--norsrc", "--noextattr", backup, stage])
+            let base = URL(fileURLWithPath: stage).resolvingSymlinksInPath().path + "/"
+            let allowed = Set(manifest.files.map { $0.lowercased() } + ["manifest.json"])
+            var files: [String] = []
+            guard let walk = FileManager.default.enumerator(atPath: stage) else { throw MetadataError.message("restore folder") }
+            for case let relative as String in walk {
+                let full = (stage as NSString).appendingPathComponent(relative)
+                let attributes = try FileManager.default.attributesOfItem(atPath: full)
+                guard relative == (relative as NSString).lastPathComponent, attributes[.type] as? FileAttributeType == .typeRegular,
+                      URL(fileURLWithPath: full).resolvingSymlinksInPath().path.hasPrefix(base), allowed.contains(relative.lowercased()) else {
+                    throw MetadataError.message(tr("Bu dosya geçerli bir Faemyr yedeği değil.") + " (" + relative + ")")
+                }
+                if relative != "manifest.json" { files.append(relative) }
+            }
+            // 3. Only now: back up the current state, then put the files in place.
             try create("before-restore", data: data)
-            for name in try FileManager.default.contentsOfDirectory(atPath: stage) {
-                // Only plain top-level data files; never a path outside the data folder.
-                guard name != "manifest.json", !name.contains("/"), !name.hasPrefix("."), ["json", "jsonl", "db"].contains(name.pathExtLower) else { continue }
-                var isDir: ObjCBool = false
+            for name in files {
                 let source = (stage as NSString).appendingPathComponent(name)
-                guard FileManager.default.fileExists(atPath: source, isDirectory: &isDir), !isDir.boolValue else { continue }
                 let destination = (data as NSString).appendingPathComponent(name)
                 _ = try FileManager.default.replaceItemAt(URL(fileURLWithPath: destination), withItemAt: URL(fileURLWithPath: source))
                     ?? { try FileManager.default.moveItem(atPath: source, toPath: destination); return nil }()

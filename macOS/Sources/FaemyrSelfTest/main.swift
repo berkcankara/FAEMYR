@@ -298,6 +298,28 @@ extension Process {
         let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return d
     }
 }
+/// Minimal stored-entry ZIP writer for crafted archives (zip-slip, links, lying sizes).
+func craftZip(_ path: String, _ entries: [(name: String, data: Data, mode: UInt32, claimedSize: UInt32?)]) throws {
+    var table = [UInt32](repeating: 0, count: 256)
+    for i in 0..<256 { var c = UInt32(i); for _ in 0..<8 { c = c & 1 != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1 }; table[i] = c }
+    func crc(_ d: Data) -> UInt32 { var c: UInt32 = 0xFFFFFFFF; for b in d { c = table[Int((c ^ UInt32(b)) & 0xFF)] ^ (c >> 8) }; return c ^ 0xFFFFFFFF }
+    func le16(_ v: Int) -> Data { Data([UInt8(v & 0xFF), UInt8(v >> 8 & 0xFF)]) }
+    func le32(_ v: UInt32) -> Data { Data((0..<4).map { UInt8(truncatingIfNeeded: v >> (8 * $0)) }) }
+    var out = Data(), central = Data()
+    for e in entries {
+        let name = Data(e.name.utf8), offset = UInt32(out.count), sum = crc(e.data), size = e.claimedSize ?? UInt32(e.data.count)
+        let count = UInt32(e.data.count)
+        let local: [Data] = [le32(0x04034b50), le16(20), le16(0), le16(0), le16(0), le16(0), le32(sum), le32(count), le32(count), le16(name.count), le16(0), name, e.data]
+        let entry: [Data] = [le32(0x02014b50), le16(3 << 8 | 20), le16(20), le16(0), le16(0), le16(0), le16(0), le32(sum), le32(count), le32(size),
+                             le16(name.count), le16(0), le16(0), le16(0), le16(0), le32(e.mode << 16), le32(offset), name]
+        for d in local { out.append(d) }
+        for d in entry { central.append(d) }
+    }
+    let cdOffset = UInt32(out.count)
+    let end: [Data] = [central, le32(0x06054b50), le16(0), le16(0), le16(entries.count), le16(entries.count), le32(UInt32(central.count)), le32(cdOffset), le16(0)]
+    for d in end { out.append(d) }
+    try out.write(to: URL(fileURLWithPath: path))
+}
 final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_800_000_000) }
 func makeFlac(_ dir: String, _ name: String, seconds: Double = 2) throws -> String {
     let rate = 44100, frames = Int(Double(rate) * seconds)
@@ -611,6 +633,54 @@ do {
     let safetySettings = safety.flatMap { try? Process.run("/usr/bin/unzip", ["-p", $0.path, "player-settings.json"]) }.map { String(decoding: $0, as: UTF8.self) }
     check(safetySettings?.contains("0.9") == true, "restore: the state before the restore was backed up first")
     check((try? DataBackup.scheduleRestore(data + "/missing.zip", data: data)) == nil, "restore: a missing backup is refused")
+
+    // Crafted archives: each must be refused before anything is extracted or written.
+    func fingerprint(_ dir: String) -> [String: String] {
+        var r: [String: String] = [:]
+        for case let f as String in FileManager.default.enumerator(atPath: dir)! {
+            let p = (dir as NSString).appendingPathComponent(f)
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: p, isDirectory: &isDir), !isDir.boolValue { r[f] = SHA256Hex(FileManager.default.contents(atPath: p) ?? Data()) }
+        }
+        return r
+    }
+    let file: UInt32 = 0o100644, link: UInt32 = 0o120777
+    func manifestData(_ files: [String], app: String? = "Faemyr") -> Data {
+        var m: [String: Any] = ["Created": "2026-12-01T10:00:00.000Z", "Version": "0.10.54", "Reason": "daily", "Files": files]
+        if let app { m["App"] = app }
+        return try! JSONSerialization.data(withJSONObject: m)
+    }
+    let crafted: [(String, [(name: String, data: Data, mode: UInt32, claimedSize: UInt32?)])] = [
+        ("../escape.json", [("manifest.json", manifestData(["../escape.json"]), file, nil), ("../escape.json", Data("{}".utf8), file, nil)]),
+        ("absolute path", [("manifest.json", manifestData(["/tmp/faemyr-abs.json"]), file, nil), ("/tmp/faemyr-abs.json", Data("{}".utf8), file, nil)]),
+        ("symlink entry", [("manifest.json", manifestData(["player-settings.json"]), file, nil), ("player-settings.json", Data("/etc/passwd".utf8), link, nil)]),
+        ("oversized entry", [("manifest.json", manifestData(["player-settings.json"]), file, nil), ("player-settings.json", Data("{}".utf8), file, 0xFFFF_FFF0)]),
+        ("backslash path", [("manifest.json", manifestData(["..\\escape.json"]), file, nil), ("..\\escape.json", Data("{}".utf8), file, nil)]),
+        ("entry not in manifest", [("manifest.json", manifestData(["player-settings.json"]), file, nil), ("player-settings.json", Data("{}".utf8), file, nil), ("evil.json", Data("{}".utf8), file, nil)]),
+        ("subfolder entry", [("manifest.json", manifestData(["covers/x.json"]), file, nil), ("covers/x.json", Data("{}".utf8), file, nil)]),
+        ("no manifest", [("player-settings.json", Data("{}".utf8), file, nil)]),
+        ("foreign manifest", [("manifest.json", manifestData(["player-settings.json"], app: "Other"), file, nil), ("player-settings.json", Data("{}".utf8), file, nil)]),
+    ]
+    let backupsBefore = fingerprint(DataBackup.folder(data))
+    for (label, entries) in crafted {
+        let zip = DataBackup.folder(data) + "/faemyr-backup-crafted.zip"
+        try craftZip(zip, entries)
+        let before = fingerprint(data).filter { !$0.key.hasPrefix("backups/") }
+        let scheduled = (try? DataBackup.scheduleRestore(zip, data: data)) != nil
+        // Even if a marker were planted by hand, startup must refuse it.
+        try JSONSerialization.data(withJSONObject: ["Backup": zip]).write(to: URL(fileURLWithPath: data + "/restore-pending.json"))
+        let applied = DataBackup.applyPendingRestore(data) != nil
+        let after = fingerprint(data).filter { !$0.key.hasPrefix("backups/") }
+        try FileManager.default.removeItem(atPath: zip)
+        check(!scheduled && !applied && before == after && !DataBackup.restorePending(data) && !FileManager.default.fileExists(atPath: root + "/escape.json")
+              && !FileManager.default.fileExists(atPath: "/tmp/faemyr-abs.json") && fingerprint(DataBackup.folder(data)) == backupsBefore, "restore refuses crafted zip (\(label)); data folder byte-identical, no marker")
+    }
+    let legit = DataBackup.folder(data) + "/faemyr-backup-ok.zip"
+    try craftZip(legit, [("manifest.json", manifestData(["player-settings.json"], app: nil), file, nil), ("player-settings.json", Data("{\"Volume\":0.25}".utf8), file, nil)])
+    check((try? DataBackup.scheduleRestore(legit, data: data)) != nil && DataBackup.applyPendingRestore(data) != nil
+          && String(decoding: FileManager.default.contents(atPath: data + "/player-settings.json")!, as: UTF8.self).contains("0.25"), "restore: a well-formed backup (Windows manifest without App) still restores")
+    do { _ = try DataBackup.zipEntries(data + "/player-settings.json"); check(false, "arbitrary file must be refused") }
+    catch { check(error.localizedDescription.contains("Faemyr"), "restore: an arbitrary file is refused with a clear message") }
 
     // Error log: redaction, rotation, and a log that cannot be written.
     let music = "/Volumes/Music Drive/Lossless"

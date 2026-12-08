@@ -623,6 +623,18 @@ do {
     check(final?.version == "0.10.56" && final?.prerelease == false, "update: a final build is never offered a pre-release")
     check(try UpdateChecker.choose(body, current: "0.10.57", allowPrerelease: true, arch: "arm64") == nil, "update: nothing newer → nil (Windows-only, draft, foreign host, no checksum skipped)")
     check(try UpdateChecker.choose(Data(#"[{"tag_name":"v0.10.62","assets":[]}]"#.utf8), current: "0.10.54", allowPrerelease: true) == nil, "update: Windows-only latest alone offers nothing")
+    // The planned release next to the Windows ones: exact tag and asset names.
+    let planned = try JSONSerialization.data(withJSONObject: [
+        release("v0.10.56", [asset("Faemyr-0.10.56-Windows-x64-Setup.exe"), sums]),                    // Windows, newer, no mac asset
+        release("macos-v0.10.55-preview", pre: true, [asset("Faemyr-macOS-arm64-0.10.55.zip"), sums]),
+        release("v0.10.55", [asset("Faemyr-0.10.55-Windows-x64-Setup.exe"), sums]),
+    ] as [[String: Any]])
+    let next = try UpdateChecker.choose(planned, current: "0.10.54", allowPrerelease: true, arch: "arm64")
+    check(UpdateChecker.parse("macos-v0.10.55-preview") == [0, 10, 55] && next?.tag == "macos-v0.10.55-preview" && next?.version == "0.10.55"
+          && next?.assetName == "Faemyr-macOS-arm64-0.10.55.zip", "update: \"macos-v0.10.55-preview\" reads as 0.10.55 and is offered; Windows v0.10.56 without a mac asset is ignored")
+    // Installed 0.10.54 builds carry this matcher: a Windows-style name would never reach them, so the mac name stays.
+    let renamed = try JSONSerialization.data(withJSONObject: [release("macos-v0.10.55-preview", pre: true, [asset("Faemyr-0.10.55-macOS-arm64.zip"), sums])] as [[String: Any]])
+    check(try UpdateChecker.choose(renamed, current: "0.10.54", allowPrerelease: true, arch: "arm64") == nil, "update: the asset name must keep \"-macOS-<arch>-\" (\"Faemyr-0.10.55-macOS-arm64.zip\" is not matched by released builds)")
     check(UpdateChecker.parse("macos-v0.10.54-preview") == [0, 10, 54] && UpdateChecker.parse("v1.2") == [1, 2, 0] && UpdateChecker.parse("preview") == nil, "update: tag versions parse")
     check((try? UpdateChecker.choose(Data("{\"message\":\"rate limited\"}".utf8), current: "0.10.54", allowPrerelease: true)) == nil, "update: an error object is refused")
 

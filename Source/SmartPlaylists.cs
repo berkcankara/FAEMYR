@@ -6,7 +6,7 @@ using System.Windows.Controls;
 namespace Faemyr;
 public static class TrackQuery
 {
- public static string Help=>L.T("Sözcük veya tırnak içindeki ifadelerle ara. Koşullar birlikte uygulanır.\n\nartist:Metallica\nalbum:\"Bad Apple!!\"\nformat:flac\nyear:1990..2000\nbits:>=24 rate:>=96000\nrating:>=4\nplays:0\nadded:30d\nplayed:never\nfavorite:true\nmissing:true\nduration:<300\n\nSüre saniye, örnekleme oranı Hz olarak yazılır. added:30d son 30 günde eklenenlerdir. -artist:Deneme koşulu dışlar.");
+ public static string Help=>L.T("Sözcük veya tırnak içindeki ifadelerle ara. Koşullar birlikte uygulanır.\n\nartist:Metallica\nalbum:\"Bad Apple!!\"\ngenre:jazz\ncomposer:Bach\nfolder:Konserler\nformat:flac\nyear:1990..2000\nbits:>=24 rate:>=96000\nrating:>=4\nplays:0\nadded:30d\nplayed:never\nfavorite:true\nmissing:true\nduration:<300\n\nSüre saniye, örnekleme oranı Hz olarak yazılır. added:30d son 30 günde eklenenlerdir. -artist:Deneme koşulu dışlar.");
  public static int Year(Track t)=>AlbumSorting.Year([t]);
  static Func<double,bool> Numeric(string value)
  {
@@ -26,6 +26,8 @@ public static class TrackQuery
     {
      case "":test=t=>Contains(t.Title+" "+t.Artist+" "+t.Album+" "+t.AlbumArtist+" "+t.AudioPath,folded);break;
      case "artist":test=t=>Contains(t.Artist+" "+t.AlbumArtist,folded);break;case "album":test=t=>Contains(t.Album,folded);break;
+     case "genre":test=t=>TagFields.Genres(t).Any(g=>Contains(g,folded));break;case "composer":test=t=>TagFields.Composers(t).Any(c=>Contains(c,folded));break;
+     case "folder":test=t=>Contains(System.IO.Path.GetDirectoryName(t.AudioPath)??"",folded);break;
      case "format":test=t=>Contains(t.Codec,folded)||System.IO.Path.GetExtension(t.AudioPath).TrimStart('.').Equals(value,StringComparison.OrdinalIgnoreCase);break;
      case "year":case "bits":case "rate":case "rating":case "plays":case "duration":
       var compare=Numeric(value);test=t=>compare(field switch{"year"=>Year(t),"bits"=>t.Bits,"rate"=>t.SampleRate,"rating"=>t.Rating,"plays"=>stats(t).PlayCount,_=>t.Seconds});break;

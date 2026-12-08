@@ -20,7 +20,7 @@ public partial class MainWindow
   // The album being browsed takes priority over the current playback session.
   // The detail panel already decodes the current album art, so reuse that image.
   var source=album?AlbumArtwork.Source:gallery&&now!=null?(PanelCover.Background as ImageBrush)?.ImageSource:null;
-  if(!InterfaceSettings.Current.AlbumArtworkBackground||(!album&&(!gallery||source==null)))
+  if(!InterfaceSettings.Current.AlbumArtworkBackground||Themes.HighContrast||(!album&&(!gallery||source==null)))
   {
    SetBackdropVisibility(false);return;
   }

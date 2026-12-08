@@ -135,6 +135,24 @@ public static class ExactWasapiOutTests
     h.Output.Play();bool ended=h.Stopped.Wait(10000);var data=h.Endpoint.Snapshot();bool intact=Matches(data,source.Total,false);
     Add("Realtime underflow does not end playback; output is sample-exact",ended&&h.Failure==null&&intact&&h.StoppedCount==1&&h.Endpoint.Starts>=2,new{ended,failure=h.Failure?.Message,intact,written=data.Length,expected=source.Total,endpointStarts=h.Endpoint.Starts,stoppedEvents=h.StoppedCount});
    }
+   // 5. The same with volume after the read-ahead, as streaming playback now
+   // uses it: at 100 % bytes are untouched and an underflow still waits.
+   {
+    var source=new UnderflowSource(format,format.SampleRate/5,40);using var h=new Harness(format,new VolumeSource(source,1));
+    h.Output.Play();bool ended=h.Stopped.Wait(10000);var data=h.Endpoint.Snapshot();bool intact=Matches(data,source.Total,false);
+    Add("Volume after the read-ahead keeps underflow handling and is bit-exact at 100 %",ended&&h.Failure==null&&intact&&h.StoppedCount==1&&h.Endpoint.Starts>=2,new{ended,failure=h.Failure?.Message,intact,written=data.Length,expected=source.Total,endpointStarts=h.Endpoint.Starts});
+   }
+   // 6. A volume change is heard within the next device period, not after
+   // the two seconds of samples already waiting in the read-ahead.
+   {
+    var pattern=new PatternSource(format,format.SampleRate*6);using var buffer=new BufferedAudioSource(pattern,()=>{});
+    bool filled=Until(()=>buffer.BufferedBytes>=format.AverageBytesPerSecond,3000);var volume=new VolumeSource(buffer,1);
+    var block=new byte[format.AverageBytesPerSecond/50];int first=volume.Read(block,0,block.Length);
+    volume.Level=0;int second=volume.Read(block,0,block.Length);
+    // A 10 ms ramp, then silence for the rest of this 20 ms read.
+    int quiet=block.AsSpan(format.AverageBytesPerSecond/100,second-format.AverageBytesPerSecond/100).IndexOfAnyExcept((byte)0);
+    Add("A volume change applies within one device period despite the read-ahead",filled&&first==block.Length&&second==block.Length&&quiet<0,new{filled,bufferedSeconds=Math.Round(buffer.BufferedBytes/(double)format.AverageBytesPerSecond,2),silentAfterRamp=quiet<0});
+   }
   });
   await File.WriteAllTextAsync(Path.Combine(directory,"wasapi-render-results.json"),JsonSerializer.Serialize(new{version=AppBrand.Version,passed=allPassed,results},new JsonSerializerOptions{WriteIndented=true}));
   if(!allPassed)throw new Exception("WASAPI render loop tests failed; see wasapi-render-results.json");

@@ -10,8 +10,8 @@ public partial class MainWindow
    ReplayGain.Decide(t,prefs,gainStore.Get(t,prefs.ReplayGain,albums==null?Array.Empty<Track>():albums[t.AlbumKey]));
   int index=queueIndex;
   if(index<0||index>=queue.Count||queue[index].Path!=track.Path)
-   return new([track],0,new PlaybackOrder(),Gain,playbackPreferences.Gapless);
-  return new(queue,index,order,Gain,playbackPreferences.Gapless);
+   return new([track],0,new PlaybackOrder(),Gain,playbackPreferences.Continuous,playbackPreferences.CrossfadeSeconds);
+  return new(queue,index,order,Gain,playbackPreferences.Continuous,playbackPreferences.CrossfadeSeconds);
  }
  void UpdateStreamTrack()
  {
@@ -27,5 +27,11 @@ public partial class MainWindow
 }
 public sealed class PlaybackPreferences
 {
+ public const int MaxCrossfadeSeconds=12;
+ public static readonly int[] CrossfadeChoices=[0,2,4,6,8,12];
  public bool Gapless{get;set;}=true;
+ // Off by default: a crossfade mixes two tracks, so those seconds are not bit-perfect.
+ public int CrossfadeSeconds{get;set;}
+ // A crossfade needs the next track prepared in the same stream.
+ [System.Text.Json.Serialization.JsonIgnore] public bool Continuous=>Gapless||CrossfadeSeconds>0;
 }

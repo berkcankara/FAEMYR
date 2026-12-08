@@ -88,7 +88,7 @@ public static class GallerySectionsTests
      var appearance=links.Single(b=>AutomationProperties.GetAutomationId(b)=="SettingsNav_appearance");var layout=links.Single(b=>AutomationProperties.GetAutomationId(b)=="SettingsNav_layout");
      foreach(string theme in new[]{"oled","dark","light","warm"})
      {
-      Themes.Apply(theme);dialog.UpdateLayout();Check(links.Length==12&&links.Where(b=>b!=appearance).All(b=>BrushColor(b.Background)==Resource("NavigationSurface"))&&BrushColor(appearance.Background)==Resource("Accent"),"Settings navigation has readable backgrounds in "+theme+" ("+links.Length+" buttons)");
+      Themes.Apply(theme);dialog.UpdateLayout();Check(links.Length==9&&links.Where(b=>b!=appearance).All(b=>BrushColor(b.Background)==Resource("NavigationSurface"))&&BrushColor(appearance.Background)==Resource("Accent"),"Settings navigation has readable backgrounds in "+theme+" ("+links.Length+" buttons)");
      }
      layout.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(BrushColor(layout.Background)==Resource("Accent")&&BrushColor(appearance.Background)==Resource("NavigationSurface"),"Settings selection follows the active tab without losing inactive button backgrounds");
     }

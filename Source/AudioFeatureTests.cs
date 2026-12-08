@@ -14,7 +14,7 @@ public static class AudioFeatureTests
  static string Hash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
  static bool Throws(Action action){try{action();return false;}catch(Exception ex)when(ex is InvalidOperationException or InvalidDataException or NotSupportedException){return true;}}
  sealed class Bytes(byte[] data,WaveFormat format):IWaveProvider{int p;public WaveFormat WaveFormat=>format;public int Read(byte[] buffer,int offset,int count){int n=Math.Min(count,data.Length-p);Array.Copy(data,p,buffer,offset,n);p+=n;return n;}}
- static void Dsf(string path,byte[][] channels,int rate=2822400,bool lsb=true,long? samples=null)
+ internal static void Dsf(string path,byte[][] channels,int rate=2822400,bool lsb=true,long? samples=null)
  {
   int block=4096,groups=(channels[0].Length+block-1)/block;long length=92L+groups*block*channels.Length;
   using var w=new BinaryWriter(File.Create(path));w.Write(Encoding.ASCII.GetBytes("DSD "));w.Write(28UL);w.Write((ulong)length);w.Write(0UL);w.Write(Encoding.ASCII.GetBytes("fmt "));w.Write(52UL);w.Write(1U);w.Write(0U);w.Write((uint)channels.Length);w.Write((uint)channels.Length);w.Write((uint)rate);w.Write(lsb?1U:8U);w.Write((ulong)(samples??channels[0].Length*8L));w.Write((uint)block);w.Write(0U);w.Write(Encoding.ASCII.GetBytes("data"));w.Write((ulong)(12+groups*block*channels.Length));
@@ -22,15 +22,15 @@ public static class AudioFeatureTests
  }
  static byte[] Be(long value,int bytes){byte[] b=new byte[bytes];for(int i=0;i<bytes;i++)b[bytes-i-1]=(byte)(value>>(8*i));return b;}
  static byte[] Chunk(string name,byte[] bytes){using var s=new MemoryStream();s.Write(Encoding.ASCII.GetBytes(name));s.Write(Be(bytes.Length,8));s.Write(bytes);if(bytes.Length%2!=0)s.WriteByte(0);return s.ToArray();}
- static void Dff(string path,byte[][] channels,int rate=2822400,string compression="DSD ")
+ internal static void Dff(string path,byte[][] channels,int rate=2822400,string compression="DSD ")
  {
   byte[] ch=Be(channels.Length,2).Concat(Encoding.ASCII.GetBytes(channels.Length==1?"C   ":"SLFTSRGT")).ToArray();
   var props=Encoding.ASCII.GetBytes("SND ").Concat(Chunk("FS  ",Be(rate,4))).Concat(Chunk("CHNL",ch)).Concat(Chunk("CMPR",Encoding.ASCII.GetBytes(compression).Concat(new byte[]{14}).Concat(Encoding.ASCII.GetBytes("not compressed")).ToArray())).ToArray();
   var data=Enumerable.Range(0,channels[0].Length).SelectMany(i=>channels.Select(c=>c[i])).ToArray();
   var body=Encoding.ASCII.GetBytes("DSD ").Concat(Chunk("FVER",Be(0x01050000,4))).Concat(Chunk("PROP",props)).Concat(Chunk(compression=="DSD "?"DSD ":"DST ",data)).ToArray();File.WriteAllBytes(path,Encoding.ASCII.GetBytes("FRM8").Concat(Be(body.Length,8)).Concat(body).ToArray());
  }
- static byte Reverse(byte b){byte v=0;for(int i=0;i<8;i++)v=(byte)((v<<1)|((b>>i)&1));return v;}
- static byte[] Oracle(byte[][] canonical)
+ internal static byte Reverse(byte b){byte v=0;for(int i=0;i<8;i++)v=(byte)((v<<1)|((b>>i)&1));return v;}
+ internal static byte[] Oracle(byte[][] canonical)
  {
   var result=new List<byte>();for(int frame=0;frame<(canonical[0].Length+1)/2;frame++)foreach(var ch in canonical){result.Add(frame*2+1<ch.Length?ch[frame*2+1]:(byte)0x69);result.Add(ch[frame*2]);result.Add(frame%2==0?(byte)5:(byte)250);}return result.ToArray();
  }

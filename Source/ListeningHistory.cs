@@ -22,16 +22,24 @@ public sealed class ListeningStore
  public void Add(Track track,double seconds,bool counted){var entry=Get(track);entry.Seconds+=Math.Max(0,seconds);if(counted){entry.PlayCount++;entry.LastPlayed=DateTimeOffset.UtcNow;}dirty=true;}
  public void Relocate(string oldPath,string newPath){if(entries.Remove(oldPath,out var value)){entries[newPath]=value;dirty=true;}}
  public void Save(){if(!dirty)return;PlayerJson.Write(path,entries);dirty=false;}
+ public IReadOnlyDictionary<string,ListeningStats> All=>entries;
 }
 public partial class MainWindow
 {
- ListeningStore listening=null!;PlaybackPreferences playbackPreferences=new();Track? listeningTrack;double listened,lastListenPosition;bool listenCounted;DateTimeOffset lastHistorySave=DateTimeOffset.UtcNow;
+ ListeningStore listening=null!;PlayLog playLog=null!;PlaybackPreferences playbackPreferences=new();Track? listeningTrack;double listened,lastListenPosition;bool listenCounted;DateTimeOffset lastHistorySave=DateTimeOffset.UtcNow,listenStarted;
  void InitializeListening(){playbackPreferences=PlayerJson.Read<PlaybackPreferences>(Path.Combine(Paths.Data,"playback-settings.json"))??new();}
- void BeginListening(Track track){listeningTrack=track;listened=0;listenCounted=false;lastListenPosition=audio.Position.TotalSeconds;listening.Get(track);}
+ void BeginListening(Track track){FinishListening();listeningTrack=track;listened=0;listenCounted=false;listenStarted=DateTimeOffset.UtcNow;lastListenPosition=audio.Position.TotalSeconds;listening.Get(track);scrobbleSession=null;_=MaintainRadio();}
+ // Each listening session becomes one line in the local play log; sessions
+ // shorter than a second (a skipped track) are not recorded.
+ void FinishListening()
+ {
+  if(listeningTrack!=null&&listened>=1&&playLog!=null)playLog.Add(PlayEvent.From(listeningTrack,listenStarted,listened,listenCounted));
+  listened=0;
+ }
  void UpdateListening()
  {
-  if(listeningTrack!=null&&audio.IsPlaying){double pos=audio.Position.TotalSeconds,delta=pos-lastListenPosition;lastListenPosition=pos;if(delta>0&&delta<1.5){listened+=delta;bool counted=!listenCounted&&listened>=Math.Min(30,Math.Max(.05,listeningTrack.Seconds*.5));listening.Add(listeningTrack,delta,counted);listenCounted|=counted;}}
+  if(listeningTrack!=null&&audio.IsPlaying){double pos=audio.Position.TotalSeconds,delta=pos-lastListenPosition;lastListenPosition=pos;if(delta>0&&delta<1.5){listened+=delta;bool counted=!listenCounted&&listened>=Math.Min(30,Math.Max(.05,listeningTrack.Seconds*.5));listening.Add(listeningTrack,delta,counted);listenCounted|=counted;UpdateScrobble();}}
   if((DateTimeOffset.UtcNow-lastHistorySave).TotalSeconds>=30){SaveListening();lastHistorySave=DateTimeOffset.UtcNow;}
  }
- void SaveListening(){try{listening?.Save();}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){Status.Text="Dinleme geçmişi kaydedilemedi: "+ex.Message;}}
+ void SaveListening(){try{listening?.Save();playLog?.Save();}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){Status.Text="Dinleme geçmişi kaydedilemedi: "+ex.Message;}}
 }

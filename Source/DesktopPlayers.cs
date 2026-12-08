@@ -61,11 +61,11 @@ public partial class MainWindow
  }
  SettingsSection BuildDesktopPlayerSettings()
  {
-  var root=new StackPanel();var heading=new TextBlock{Text=L.T("Masaüstü oynatıcı"),FontSize=24,FontWeight=FontWeights.Bold,Margin=new Thickness(0,0,0,18)};root.Children.Add(heading);
-  var open=new Button{Content=L.T("Mini oynatıcıyı aç · Ctrl+Shift+M"),HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,18)};open.Click+=(_,_)=>{settingsWindow?.Close();Dispatcher.BeginInvoke(ToggleMiniPlayer);};root.Children.Add(open);
-  var pinned=new CheckBox{Content=L.T("Mini oynatıcı her zaman üstte"),IsChecked=desktopPreferences.MiniTopmost,Margin=new Thickness(0,0,0,16)};pinned.SetResourceReference(Control.ForegroundProperty,"Ink");root.Children.Add(pinned);
-  var notifications=new CheckBox{Content=L.T("Parça değişiminde masaüstü bildirimi göster"),IsChecked=desktopPreferences.Notifications,Margin=new Thickness(0,0,0,12)};notifications.SetResourceReference(Control.ForegroundProperty,"Ink");root.Children.Add(notifications);
-  var hint=new TextBlock{Text=L.T("Bildirim iki saniye görünür, ardından yavaşça solar. Tam ekran uygulamalarda gösterilmez."),TextWrapping=TextWrapping.Wrap};hint.SetResourceReference(TextBlock.ForegroundProperty,"Muted");root.Children.Add(hint);
+  var root=new StackPanel();var group=new SettingsGroup("general",L.T("Mini oynatıcı ve bildirimler"),key:"desktop");root.Children.Add(group);
+  var open=new Button{Content=L.T("Mini oynatıcıyı aç")};open.Click+=(_,_)=>{settingsWindow?.Close();Dispatcher.BeginInvoke(ToggleMiniPlayer);};
+  group.Row(L.T("Mini oynatıcı"),L.T("Küçük, ayrı bir oynatıcı penceresi · Ctrl+Shift+M"),open);
+  var pinned=SettingsKit.Switch(desktopPreferences.MiniTopmost);group.Row(L.T("Mini oynatıcı her zaman üstte"),L.T("Mini oynatıcı diğer pencerelerin üzerinde kalır."),pinned);
+  var notifications=SettingsKit.Switch(desktopPreferences.Notifications);group.Row(L.T("Parça değişiminde masaüstü bildirimi göster"),L.T("Yeni parça başladığında köşede kısa bir bildirim belirir."),notifications,L.T("Bildirim iki saniye görünür, ardından yavaşça solar. Tam ekran uygulamalarda gösterilmez."));
   return new(root,()=>{desktopPreferences.Notifications=notifications.IsChecked==true;desktopPreferences.MiniTopmost=pinned.IsChecked==true;if(miniPlayer!=null){miniPlayer.Topmost=desktopPreferences.MiniTopmost;miniPlayer.SyncPin();}if(!desktopPreferences.Notifications)trackToast?.Dismiss();SaveDesktopPlayers();},()=>{},()=>true);
  }
 }

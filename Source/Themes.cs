@@ -12,6 +12,10 @@ public static class Themes
  public static AppearancePreferences Appearance {get;set;}=new();
  public static string AppearancePath=>Path.Combine(Paths.Data,"appearance.json");
  public static string DefaultAccent {get;private set;}="#C8F281";
+ // Windows high contrast replaces the palette with the system colors and
+ // turns off translucency, blur and artwork backgrounds. Tests can force it.
+ internal static bool? HighContrastOverride;
+ public static bool HighContrast=>HighContrastOverride??SystemParameters.HighContrast;
  static readonly Dictionary<string,Color> baseColors=[];
  public static string DefaultColor(string key){var c=baseColors.GetValueOrDefault(key,Colors.Gray);return $"#{c.R:X2}{c.G:X2}{c.B:X2}";}
  public static void Load(){Appearance=AppearancePreferences.Load(AppearancePath);try{Apply(JsonSerializer.Deserialize<string>(File.ReadAllText(Path.Combine(Paths.Data,"theme.json")))??"dark");}catch(Exception ex)when(ex is IOException or JsonException or UnauthorizedAccessException){Apply("dark");}}
@@ -74,13 +78,42 @@ public static class Themes
    var color=original.Color;color.A=(byte)Math.Round(255*alpha);Set(key,color);
   }
   foreach(string key in new[]{"VisualizerAccent","LyricsAccent","RatingAccent"})Set(key,Custom(key,accent));
+  // Album page buttons: a translucent tint of the text color, so they read as
+  // glass on the album background in every theme.
+  var heroInk=((SolidColorBrush)Application.Current.Resources["Ink"]).Color;
+  Set("HeroControlSurface",Color.FromArgb(26,heroInk.R,heroInk.G,heroInk.B));Set("HeroControlHover",Color.FromArgb(46,heroInk.R,heroInk.G,heroInk.B));Set("HeroControlLine",Color.FromArgb(36,heroInk.R,heroInk.G,heroInk.B));
   var canvas=Custom("GlassSurface",((SolidColorBrush)Application.Current.Resources["Canvas"]).Color);canvas.A=(byte)Math.Round(Appearance.ListOpacity*255/100);Set("GlassSurface",canvas);Application.Current.Resources["ListBlurRadius"]=Appearance.BlurRadius;
+  if(HighContrast)ApplyHighContrast(Set);
+  else{Set("ControlOutline",Colors.Transparent);Set("SelectionOutline",Colors.Transparent);Application.Current.Resources["ControlOutlineThickness"]=new Thickness(0);Application.Current.Resources["SelectionOutlineThickness"]=new Thickness(0);}
+ }
+ // Every surface takes the Windows window color and all text the window text
+ // color, so their contrast is the one the user chose. Accents use the system
+ // highlight pair. Buttons get a visible outline and selected rows a border,
+ // because hover and selection fills would disappear on a single background.
+ static void ApplyHighContrast(Action<string,Color> set)
+ {
+  var window=SystemColors.WindowColor;var text=SystemColors.WindowTextColor;var highlight=SystemColors.HighlightColor;var onHighlight=SystemColors.HighlightTextColor;
+  foreach(string key in new[]{"Canvas","Surface","PanelSurface","PlayerSurface","CaptionSurface","ControlSurface","HoverSurface","SelectedSurface","GlassSurface","HeaderSurface","AlternateSurface","SidebarSurface","LyricsSurface","UpNextSurface","AlbumTint","WorkspaceSurface","NavigationSurface","ModuleSidebarSurface","ModuleDetailSurface","ModulePlayerSurface","ModuleLyricsSurface","ModuleUpNextSurface","HeroControlSurface","HeroControlHover"})set(key,window);
+  foreach(string key in new[]{"Ink","Muted","CaptionInk","Line","ControlOutline","HeroControlLine"})set(key,text);
+  foreach(string key in new[]{"Accent","PlayingAccent","VisualizerAccent","LyricsAccent","RatingAccent","SidebarFrameAccent","DetailFrameAccent","PlayerFrameAccent","ListFrameAccent","SelectionOutline"})set(key,highlight);
+  set("OnAccent",onHighlight);
+  Application.Current.Resources["ListBlurRadius"]=0d;Application.Current.Resources["ControlOutlineThickness"]=new Thickness(1);Application.Current.Resources["SelectionOutlineThickness"]=new Thickness(2);
  }
  public static void Save(){Directory.CreateDirectory(Paths.Data);string path=Path.Combine(Paths.Data,"theme.json");File.WriteAllText(path+".tmp",JsonSerializer.Serialize(Current));File.Move(path+".tmp",path,true);}
 }
 public partial class MainWindow
 {
- void InitializeThemes()=>UpdateAccentControls();
+ void InitializeThemes()
+ {
+  UpdateAccentControls();
+  SystemParameters.StaticPropertyChanged+=SystemContrastChanged;Closed+=(_,_)=>SystemParameters.StaticPropertyChanged-=SystemContrastChanged;
+ }
+ // Turning Windows high contrast on or off takes effect at once.
+ void SystemContrastChanged(object? sender,System.ComponentModel.PropertyChangedEventArgs e)
+ {
+  if(e.PropertyName!=nameof(SystemParameters.HighContrast))return;
+  Dispatcher.BeginInvoke(()=>{if(closed)return;Themes.ApplyAppearance();backdropKey=null;UpdatePageBackdrop();});
+ }
  void UpdateAccentControls()
  {
   ShuffleButton.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty,order.Shuffle?"Accent":"Ink");

@@ -18,11 +18,19 @@ public sealed class AudioPreferences
  public bool DopEnabled{get;set;}
  public HashSet<string> DopDevices{get;set;}=new(StringComparer.Ordinal);
  public Dictionary<string,int> PcmRateLimits{get;set;}=new(StringComparer.Ordinal);
+ // ASIO drivers for which DSD is sent natively (ASIO DSD format). Off for all by default.
+ public HashSet<string> NativeDsdDevices{get;set;}=new(StringComparer.Ordinal);
  public int PcmRate(string device,int sourceRate)=>PcmRateLimits.TryGetValue(device,out int limit)&&limit is 48000 or 96000?Math.Min(sourceRate,limit):sourceRate;
- public AudioPreferences Copy()=>new(){Exclusive=Exclusive,AutomaticOutput=AutomaticOutput,DeviceId=DeviceId,ReplayGain=ReplayGain,PreampDb=PreampDb,PreventClipping=PreventClipping,DopEnabled=DopEnabled,DopDevices=new(DopDevices,StringComparer.Ordinal),PcmRateLimits=new(PcmRateLimits,StringComparer.Ordinal)};
+ public AudioPreferences Copy()=>new(){Exclusive=Exclusive,AutomaticOutput=AutomaticOutput,DeviceId=DeviceId,ReplayGain=ReplayGain,PreampDb=PreampDb,PreventClipping=PreventClipping,DopEnabled=DopEnabled,DopDevices=new(DopDevices,StringComparer.Ordinal),PcmRateLimits=new(PcmRateLimits,StringComparer.Ordinal),NativeDsdDevices=new(NativeDsdDevices,StringComparer.Ordinal)};
+ public bool NativeDsd(string? device)=>device!=null&&AsioDrivers.IsAsio(device)&&NativeDsdDevices.Contains(device);
+ public bool DopAllowed(string? device)=>DopEnabled&&device!=null&&DopDevices.Contains(device);
+ public void RequireNativeDsd(string? device)
+ {
+  if(!NativeDsd(device))throw new InvalidOperationException("Native DSD için Ayarlar → Ses → DSD bölümünde bir ASIO sürücüsü seçip bu sürücü için Native DSD'yi aç.");
+ }
  public static AudioPreferences Load(string path)
  {
-  try{string json=File.ReadAllText(path);var p=JsonSerializer.Deserialize<AudioPreferences>(json)??new();using var document=JsonDocument.Parse(json);if(document.RootElement.ValueKind!=JsonValueKind.Object)throw new JsonException("Ses ayarları nesne olmalı.");if(!document.RootElement.TryGetProperty(nameof(AutomaticOutput),out _))p.AutomaticOutput=true;if(!Enum.IsDefined(p.ReplayGain))p.ReplayGain=GainMode.Off;p.PreampDb=double.IsFinite(p.PreampDb)?Math.Clamp(p.PreampDb,-12,12):0;p.DopDevices=new((p.DopDevices??[]).Where(id=>!string.IsNullOrWhiteSpace(id)),StringComparer.Ordinal);p.PcmRateLimits=(p.PcmRateLimits??[]).Where(pair=>!string.IsNullOrWhiteSpace(pair.Key)&&pair.Value is 48000 or 96000).ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal);return p;}
+  try{string json=File.ReadAllText(path);var p=JsonSerializer.Deserialize<AudioPreferences>(json)??new();using var document=JsonDocument.Parse(json);if(document.RootElement.ValueKind!=JsonValueKind.Object)throw new JsonException("Ses ayarları nesne olmalı.");if(!document.RootElement.TryGetProperty(nameof(AutomaticOutput),out _))p.AutomaticOutput=true;if(!Enum.IsDefined(p.ReplayGain))p.ReplayGain=GainMode.Off;p.PreampDb=double.IsFinite(p.PreampDb)?Math.Clamp(p.PreampDb,-12,12):0;p.DopDevices=new((p.DopDevices??[]).Where(id=>!string.IsNullOrWhiteSpace(id)),StringComparer.Ordinal);p.PcmRateLimits=(p.PcmRateLimits??[]).Where(pair=>!string.IsNullOrWhiteSpace(pair.Key)&&pair.Value is 48000 or 96000).ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal);p.NativeDsdDevices=new((p.NativeDsdDevices??[]).Where(AsioDrivers.IsAsio),StringComparer.Ordinal);return p;}
   catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException){return new(){AutomaticOutput=true};}
  }
  public void Save(string path)
@@ -32,6 +40,7 @@ public sealed class AudioPreferences
  }
  public void RequireDop(string? selectedDevice)
  {
+  if(!DopAllowed(selectedDevice)&&AsioDrivers.IsAsio(selectedDevice))throw new InvalidOperationException("DSD için Ayarlar → Ses → DSD bölümünde bu ASIO sürücüsü için Native DSD'yi veya DoP'yi aç.");
   if(!DopEnabled||selectedDevice==null||!DopDevices.Contains(selectedDevice))throw new InvalidOperationException("DSD/DoP için Ayarlar → Ses bölümünden DoP destekli DAC'ını açıkça seçip bu aygıt için DoP desteğini doğrula. Windows varsayılan aygıtına otomatik DoP gönderilmez.");
  }
 }

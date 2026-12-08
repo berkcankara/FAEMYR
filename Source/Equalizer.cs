@@ -19,11 +19,56 @@ public sealed record EqualizerBand(EqualizerBandType Type,double Frequency,doubl
  [JsonIgnore] public bool Shapes=>Enabled&&(Type is EqualizerBandType.LowPass or EqualizerBandType.HighPass||Math.Abs(GainDb)>1e-9);
 }
 
-// Immutable settings snapshot shared with the audio thread.
-public sealed record EqualizerProfile(bool Enabled,double PreampDb,IReadOnlyList<EqualizerBand> Bands)
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum CrossfeedLevel{Off,Light,ChuMoy,JanMeier}
+
+// Immutable settings snapshot shared with the audio thread. Crossfeed is
+// independent of the equalizer switch and runs in the same stage after it.
+public sealed record EqualizerProfile(bool Enabled,double PreampDb,IReadOnlyList<EqualizerBand> Bands,CrossfeedLevel Crossfeed=CrossfeedLevel.Off)
 {
  public static readonly EqualizerProfile Off=new(false,0,[]);
- public bool ChangesSamples=>Enabled&&(PreampDb< -1e-9||Bands.Any(b=>b.Shapes));
+ public bool EqualizerChanges=>Enabled&&(PreampDb< -1e-9||Bands.Any(b=>b.Shapes));
+ public bool ChangesSamples=>EqualizerChanges||Crossfeed!=CrossfeedLevel.Off;
+ // Crossfeed mixes a left and a right channel, so only stereo is processed.
+ public bool ChangesSamplesFor(int channels)=>EqualizerChanges||Crossfeed!=CrossfeedLevel.Off&&channels==2;
+}
+
+// Bauer stereophonic-to-binaural crossfeed (the bs2b design): each ear gets
+// its own channel through a high-frequency boost plus the other channel
+// through a first-order low-pass, the mix scaled so a mono signal keeps its
+// level. Independent implementation of the published filter structure.
+public sealed record CrossfeedDesign(CrossfeedLevel Level,double CutHz,double FeedDb,double LowA0,double LowB1,double HighA0,double HighA1,double HighB1,double Gain)
+{
+ public static (double CutHz,double FeedDb) Settings(CrossfeedLevel level)=>level switch{CrossfeedLevel.Light=>(700,4.5),CrossfeedLevel.ChuMoy=>(700,6),CrossfeedLevel.JanMeier=>(650,9.5),_=>(0,0)};
+ public static CrossfeedDesign? Create(CrossfeedLevel level,int sampleRate)
+ {
+  if(level==CrossfeedLevel.Off||!Enum.IsDefined(level)||sampleRate<=0)return null;
+  var (cut,feed)=Settings(level);
+  double lowDb=feed*-5/6-3,highDb=feed/6-3,lowGain=Math.Pow(10,lowDb/20),highGain=1-Math.Pow(10,highDb/20);
+  double highCut=Math.Min(cut*Math.Pow(2,(lowDb-20*Math.Log10(highGain))/12),sampleRate*.45);
+  double xl=Math.Exp(-2*Math.PI*cut/sampleRate),xh=Math.Exp(-2*Math.PI*highCut/sampleRate);
+  double lowA0=lowGain*(1-xl),highA0=1-highGain*(1-xh),highA1=-xh;
+  double gain=1/(1-highGain+lowGain);
+  // The DC normalisation can leave a small boost where both paths add up in
+  // phase; lower the gain so no frequency is raised above its input level.
+  double peak=0;
+  for(int i=0;i<512;i++)
+  {
+   double f=10*Math.Pow(sampleRate*.4995/10,i/511.0);var z=Complex.FromPolarCoordinates(1,-2*Math.PI*f/sampleRate);
+   peak=Math.Max(peak,((highA0+highA1*z)/(1-xh*z)).Magnitude+(lowA0/(1-xl*z)).Magnitude);
+  }
+  if(peak*gain>1)gain=1/peak;
+  return new(level,cut,feed,lowA0,xl,highA0,highA1,xh,gain);
+ }
+ // Left and right in, left and right out; state holds low[2], high[2], last input[2].
+ public void Process(ref double left,ref double right,double[] state)
+ {
+  double l=left,r=right;
+  state[0]=LowA0*l+LowB1*state[0];state[1]=LowA0*r+LowB1*state[1];
+  state[2]=HighA0*l+HighA1*state[4]+HighB1*state[2];state[3]=HighA0*r+HighA1*state[5]+HighB1*state[3];
+  state[4]=l;state[5]=r;
+  left=(state[2]+state[1])*Gain;right=(state[3]+state[0])*Gain;
+ }
 }
 
 // Settings and playback swap profiles without locks; the audio thread picks
@@ -71,10 +116,12 @@ public sealed class EqualizerDesign
  public double PeakBoostDb{get;}
  public double EffectivePreampDb{get;}
  public double Gain{get;}
- EqualizerDesign(EqualizerProfile profile,int sampleRate,Biquad[] filters,double peak,double preamp){Profile=profile;SampleRate=sampleRate;Filters=filters;PeakBoostDb=peak;EffectivePreampDb=preamp;Gain=Math.Pow(10,preamp/20);}
- public static EqualizerDesign Create(EqualizerProfile profile,int sampleRate)
+ public CrossfeedDesign? Crossfeed{get;}
+ EqualizerDesign(EqualizerProfile profile,int sampleRate,Biquad[] filters,double peak,double preamp,CrossfeedDesign? crossfeed){Profile=profile;SampleRate=sampleRate;Filters=filters;PeakBoostDb=peak;EffectivePreampDb=preamp;Gain=Math.Pow(10,preamp/20);Crossfeed=crossfeed;}
+ public static EqualizerDesign Create(EqualizerProfile profile,int sampleRate,int channels=2)
  {
-  if(!profile.Enabled)return new(profile,sampleRate,[],0,0);
+  var crossfeed=channels==2?CrossfeedDesign.Create(profile.Crossfeed,sampleRate):null;
+  if(!profile.Enabled)return new(profile,sampleRate,[],0,0,crossfeed);
   var filters=profile.Bands.Select(b=>Biquad.Design(b,sampleRate)).OfType<Biquad>().ToArray();
   double peak=0;
   if(filters.Length>0)
@@ -84,7 +131,7 @@ public sealed class EqualizerDesign
     peak=Math.Max(peak,FiltersDb(filters,f,sampleRate));
   }
   double preamp=Math.Min(double.IsFinite(profile.PreampDb)?Math.Clamp(profile.PreampDb,EqualizerPreferences.MinPreamp,0):0,-peak);
-  return new(profile,sampleRate,filters,peak,preamp);
+  return new(profile,sampleRate,filters,peak,preamp,crossfeed);
  }
  static double FiltersDb(Biquad[] filters,double frequency,int sampleRate)
  {
@@ -97,13 +144,21 @@ public sealed class EqualizerDesign
 // Transposed direct form II, double precision, independent state per channel.
 sealed class EqualizerChain
 {
- readonly Biquad[] filters;readonly double gain;readonly int channels;
+ readonly Biquad[] filters;readonly double gain;readonly int channels;readonly CrossfeedDesign? crossfeed;
  public double[] State{get;}
- public EqualizerChain(EqualizerDesign design,int channels,double[]? from)
+ public double[] CrossfeedState{get;}=new double[6];
+ public EqualizerChain(EqualizerDesign design,int channels,EqualizerChain? from)
  {
-  filters=design.Filters;gain=design.Gain;this.channels=channels;State=new double[Math.Max(1,filters.Length*channels*2)];
+  filters=design.Filters;gain=design.Gain;this.channels=channels;crossfeed=channels==2?design.Crossfeed:null;State=new double[Math.Max(1,filters.Length*channels*2)];
   // Same filter count: continue from the previous state so edits do not restart the filters.
-  if(from!=null&&from.Length==State.Length)Array.Copy(from,State,State.Length);
+  if(from!=null&&from.State.Length==State.Length)Array.Copy(from.State,State,State.Length);
+  if(from!=null)Array.Copy(from.CrossfeedState,CrossfeedState,CrossfeedState.Length);
+ }
+ // One sample frame in place: the equalizer per channel, then crossfeed.
+ public void ProcessFrame(double[] frame)
+ {
+  for(int channel=0;channel<channels;channel++)frame[channel]=Process(frame[channel],channel);
+  if(crossfeed!=null)crossfeed.Process(ref frame[0],ref frame[1],CrossfeedState);
  }
  public double Process(double x,int channel)
  {
@@ -116,7 +171,7 @@ sealed class EqualizerChain
   return x;
  }
  // Keep decaying tails out of the denormal range.
- public void Flush(){for(int i=0;i<State.Length;i++)if(Math.Abs(State[i])<1e-30)State[i]=0;}
+ public void Flush(){for(int i=0;i<State.Length;i++)if(Math.Abs(State[i])<1e-30)State[i]=0;for(int i=0;i<CrossfeedState.Length;i++)if(Math.Abs(CrossfeedState[i])<1e-30)CrossfeedState[i]=0;}
 }
 
 // Applies the current equalizer profile in double precision. Playback uses
@@ -126,6 +181,7 @@ sealed class EqualizerChain
 public sealed class EqualizerSource : IWaveProvider,IRealtimeAudio
 {
  readonly IWaveProvider source;readonly WaveFormat input;readonly EqualizerControl control;readonly int inputBytes,outputBytes;readonly bool outputFloat;readonly double scale;byte[] scratch=[];
+ readonly double[] frameNew,frameOld;
  EqualizerProfile? profile;EqualizerChain chain=null!;EqualizerChain? fading;int fadeLeft,fadeTotal;
  public WaveFormat WaveFormat{get;}
  public EqualizerDesign Design{get;private set;}=null!;
@@ -143,12 +199,12 @@ public sealed class EqualizerSource : IWaveProvider,IRealtimeAudio
   inputBytes=input.BitsPerSample/8;
   if(outputBits==0){WaveFormat=source.WaveFormat;outputFloat=input.Encoding==WaveFormatEncoding.IeeeFloat;outputBytes=inputBytes;}
   else{WaveFormat=new(input.SampleRate,outputBits,input.Channels);outputBytes=outputBits/8;}
-  scale=Math.Pow(2,outputBytes*8-1);
+  scale=Math.Pow(2,outputBytes*8-1);frameNew=new double[input.Channels];frameOld=new double[input.Channels];
   Apply(control.Profile,false);
  }
  void Apply(EqualizerProfile next,bool crossfade)
  {
-  var design=EqualizerDesign.Create(next,input.SampleRate);var replacement=new EqualizerChain(design,input.Channels,chain?.State);
+  var design=EqualizerDesign.Create(next,input.SampleRate,input.Channels);var replacement=new EqualizerChain(design,input.Channels,chain);
   if(crossfade&&chain!=null){fading=chain;fadeTotal=fadeLeft=Math.Max(1,input.SampleRate/50);}
   chain=replacement;profile=next;Design=design;
  }
@@ -162,11 +218,12 @@ public sealed class EqualizerSource : IWaveProvider,IRealtimeAudio
   for(int frame=0;frame<readFrames;frame++)
   {
    double mix=0;if(fading!=null){mix=1-fadeLeft/(double)fadeTotal;}
+   for(int channel=0;channel<channels;channel++){double x=Sample(scratch.AsSpan((frame*channels+channel)*inputBytes,inputBytes));frameNew[channel]=frameOld[channel]=double.IsFinite(x)?x:0;}
+   chain.ProcessFrame(frameNew);if(fading!=null)fading.ProcessFrame(frameOld);
    for(int channel=0;channel<channels;channel++)
    {
-    double x=Sample(scratch.AsSpan((frame*channels+channel)*inputBytes,inputBytes));if(!double.IsFinite(x))x=0;
-    double y=chain.Process(x,channel);
-    if(fading!=null){double old=fading.Process(x,channel);y=old+(y-old)*mix;}
+    double y=frameNew[channel];
+    if(fading!=null){double old=frameOld[channel];y=old+(y-old)*mix;}
     if(outputFloat)
     {
      if(y>1){y=1;ClippedSamples++;}else if(y< -1){y=-1;ClippedSamples++;}
@@ -202,13 +259,14 @@ public sealed class EqualizerPreferences
  public List<EqualizerBand> Bands{get;set;}=[];
  public string PresetName{get;set;}="";
  public List<EqualizerPreset> Presets{get;set;}=[];
- public EqualizerProfile Profile()=>new(Enabled,PreampDb,Bands.ToArray());
+ public CrossfeedLevel Crossfeed{get;set;}
+ public EqualizerProfile Profile()=>new(Enabled,PreampDb,Bands.ToArray(),Crossfeed);
  public EqualizerPreferences Copy()=>JsonSerializer.Deserialize<EqualizerPreferences>(JsonSerializer.Serialize(this))!;
  static double Preamp(double value)=>double.IsFinite(value)?Math.Clamp(value,MinPreamp,0):0;
  static List<EqualizerBand> Clean(List<EqualizerBand>? bands)=>(bands??[]).Where(b=>b!=null&&b.Valid).Take(MaxBands).ToList();
  public void Normalize()
  {
-  PreampDb=Preamp(PreampDb);Bands=Clean(Bands);PresetName??="";
+  PreampDb=Preamp(PreampDb);Bands=Clean(Bands);PresetName??="";if(!Enum.IsDefined(Crossfeed))Crossfeed=CrossfeedLevel.Off;
   Presets=(Presets??[]).Where(p=>p!=null&&!string.IsNullOrWhiteSpace(p.Name)).GroupBy(p=>p.Name.Trim(),StringComparer.OrdinalIgnoreCase).Select(g=>g.Last()).Select(p=>new EqualizerPreset{Name=p.Name.Trim(),PreampDb=Preamp(p.PreampDb),Bands=Clean(p.Bands)}).ToList();
  }
  public static EqualizerPreferences Load(string path){var value=PlayerJson.Read<EqualizerPreferences>(path)??new();value.Normalize();return value;}

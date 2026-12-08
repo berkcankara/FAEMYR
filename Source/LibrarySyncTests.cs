@@ -58,6 +58,14 @@ public static class LibrarySyncTests
    Check(favorites.IsTrackFavorite(watched.Path)&&favorites.Rating(watched.Path)==5&&playlist.Tracks.Contains(watched.Path),"Favorites, ratings and saved playlist references survive deletion for a later reimport");
    File.Delete(nested.Path);Directory.Delete(Path.GetDirectoryName(nested.Path)!);await Wait(()=>!library.Any(t=>t.Path==nested.Path));Check(!library.Any(t=>t.Path==nested.Path),"Deleting an entire album folder removes its rows automatically");
    File.Delete(cueFile);await Wait(()=>!library.Any(t=>t.Path==cue.Path));Check(library.Any(t=>t.Path==live.Path),"Deleting a CUE sheet keeps the independent physical audio row");
+   // Folders that arrive as a whole report only the folder, not their files.
+   string staging=Path.Combine(directory,"staging");var incoming=Make(Path.Combine(staging,"Moved Album","moved.wav"));
+   string movedFolder=Path.Combine(root,"Moved Album"),movedPath=Path.Combine(movedFolder,"moved.wav");Directory.Move(Path.GetDirectoryName(incoming.Path)!,movedFolder);
+   await Wait(()=>library.Any(t=>t.Path.Equals(movedPath,StringComparison.OrdinalIgnoreCase)));Check(true,"An album folder moved into the library is imported automatically");
+   string renamedFolder=Path.Combine(root,"Renamed Album"),renamedPath=Path.Combine(renamedFolder,"moved.wav");Directory.Move(movedFolder,renamedFolder);
+   await Wait(()=>library.Any(t=>t.Path.Equals(renamedPath,StringComparison.OrdinalIgnoreCase))&&!library.Any(t=>t.Path.Equals(movedPath,StringComparison.OrdinalIgnoreCase)));Check(library.Count(t=>t.Title=="moved")==1,"Renaming an album folder relinks its tracks once");
+   string deeper=Path.Combine(root,"Artist");Directory.CreateDirectory(deeper);string deeperFolder=Path.Combine(deeper,"Renamed Album"),deeperPath=Path.Combine(deeperFolder,"moved.wav");Directory.Move(renamedFolder,deeperFolder);
+   await Wait(()=>library.Any(t=>t.Path.Equals(deeperPath,StringComparison.OrdinalIgnoreCase))&&!library.Any(t=>t.Path.Equals(renamedPath,StringComparison.OrdinalIgnoreCase)));Check(library.Count(t=>t.Title=="moved")==1,"An album folder moved into another library folder stays in the library");
    Call(window,"StopFolderWatching");File.Delete(scanned.Path);await (Task)Call(window,"Scan",(object)new string[]{root})!;Check(!library.Any(t=>t.Path==scanned.Path),"Manual rescan removes a deletion missed by the watcher");
    Set(window,"view","tracks");Call(window,"RefreshView");Check(!Field<DataGrid>(window,"Tracks").Items.OfType<Track>().Any(t=>new[]{watched.Path,scanned.Path,deleted.Path,sub.Path,nested.Path,cue.Path}.Contains(t.Path)),"The actual collection view no longer renders removed records");
    using(var db=new LibraryStore())Check(!db.Load().Any(t=>new[]{watched.Path,scanned.Path,deleted.Path,sub.Path,nested.Path,cue.Path}.Contains(t.Path)),"Removed records stay removed when the database is reopened");

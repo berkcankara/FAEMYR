@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
@@ -54,7 +54,9 @@ public sealed class InterfacePreferences
  public double PlayerSideWidth{get;set;}=260;
  public double PlaySize{get;set;}=48;
  public double PlayRoundness{get;set;}=100;
- public double AlbumButtonHeight{get;set;}=52;
+ // Height of the album page buttons. Replaces AlbumButtonHeight (44-60 px,
+ // 52 by default), whose larger buttons were redesigned; that value is ignored.
+ public double AlbumActionHeight{get;set;}=40;
  public bool PlayerFrames{get;set;}=true;
  public bool ShowSignal{get;set;}=true;
  public bool ShowVisualizer{get;set;}=true;
@@ -69,6 +71,14 @@ public sealed class InterfacePreferences
  public double TraceOpacity{get;set;}=100;
  public VisualizerMode? VisualizerMode{get;set;}
  public bool LyricsGlow{get;set;}=true;
+ // "classic" hides the fullscreen player controls when idle; "glass" keeps
+ // them visible and turns their boxes into translucent glass.
+ public string FullscreenStyle{get;set;}="classic";
+ [System.Text.Json.Serialization.JsonIgnore]public bool FullscreenGlass=>FullscreenStyle=="glass";
+ // Fullscreen shows the visualizer in place of the cover and lyrics.
+ public bool FullscreenVisualizer{get;set;}
+ // Lyrics on a frosted panel at the right edge while the visualizer is shown.
+ public bool FullscreenVisualizerLyrics{get;set;}
  public bool AutoHideScrollbars{get;set;}=true;
  public double ScrollbarWidth{get;set;}=12;
  public double ScrollbarDelay{get;set;}=1.5;
@@ -83,9 +93,10 @@ public sealed class InterfacePreferences
   CardGap=Bound(CardGap,2,20,8);CardRadius=Bound(CardRadius,0,32,12);ButtonRadius=Bound(ButtonRadius,0,24,8);PanelRadius=Bound(PanelRadius,0,32,14);CoverMaximum=Bound(CoverMaximum,220,360,286);RowHeight=Bound(RowHeight,38,82,54);
   if(RightPanelWidth.HasValue)RightPanelWidth=double.IsFinite(RightPanelWidth.Value)?Math.Clamp(RightPanelWidth.Value,280,640):null;
   ColumnOrder=(ColumnOrder??[]).Where(k=>new[]{"favorite","number","title","artist","format","bitrate","waveform","duration"}.Contains(k)).Distinct().ToList();HiddenNavigation=new((HiddenNavigation??[]).Where(k=>new[]{"albums","artists","tracks","favorites","playlists","queue"}.Contains(k)));WaveformMaximum=Bound(WaveformMaximum,100,260,176);ArtistColumnWidth=Bound(ArtistColumnWidth,100,260,150);
-  ArtworkOpacity=Bound(ArtworkOpacity,0,70,30);ArtworkBlur=Bound(ArtworkBlur,0,120,90);PlayerHeight=Bound(PlayerHeight,110,200,120);PlayerSideWidth=Bound(PlayerSideWidth,260,340,260);PlaySize=Bound(PlaySize,40,64,48);PlayRoundness=Bound(PlayRoundness,0,100,100);AlbumButtonHeight=Bound(AlbumButtonHeight,44,60,52);
+  ArtworkOpacity=Bound(ArtworkOpacity,0,70,30);ArtworkBlur=Bound(ArtworkBlur,0,120,90);PlayerHeight=Bound(PlayerHeight,110,200,120);PlayerSideWidth=Bound(PlayerSideWidth,260,340,260);PlaySize=Bound(PlaySize,40,64,48);PlayRoundness=Bound(PlayRoundness,0,100,100);AlbumActionHeight=Bound(AlbumActionHeight,34,52,40);
   VisualizerFps=Bound(VisualizerFps,30,120,60);TraceWidth=Bound(TraceWidth,.8,3.5,1.4);TraceGlow=Bound(TraceGlow,0,45,12);TraceOpacity=Bound(TraceOpacity,20,100,100);ScrollbarWidth=Bound(ScrollbarWidth,6,16,12);ScrollbarDelay=Bound(ScrollbarDelay,.5,4,1.5);
   if(VisualizerMode.HasValue&&!Enum.IsDefined(VisualizerMode.Value))VisualizerMode=null;
+  if(FullscreenStyle is not ("classic" or "glass"))FullscreenStyle="classic";
  }
  public static InterfacePreferences Load(string path)
  {
@@ -105,7 +116,7 @@ public static class InterfaceSettings
   r["UiPageTitleSize"]=p.PageTitleSize*p.FontScale/100;r["UiAlbumTitleSize"]=p.AlbumTitleSize*p.FontScale/100;r["UiLyricsFontSize"]=p.LyricsFontSize*p.FontScale/100;r["UiPlainLyricsFontSize"]=(p.LyricsFontSize-1)*p.FontScale/100;
   r["UiButtonRadius"]=new CornerRadius(p.ButtonRadius);r["UiCardRadius"]=new CornerRadius(p.CardRadius);r["UiCardRadiusValue"]=p.CardRadius;r["UiPanelRadius"]=new CornerRadius(p.PanelRadius);r["UiPanelRadiusValue"]=p.PanelRadius;r["UiPlayRadius"]=new CornerRadius(p.PlaySize/2*p.PlayRoundness/100);
   r["UiArtistRadius"]=new CornerRadius(p.CircularArtists?10000:p.CardRadius);r["UiArtistRadiusValue"]=p.CircularArtists?10000d:p.CardRadius;r["UiNavigationHeight"]=p.NavigationHeight;r["UiNavigationMargin"]=new Thickness(0,0,0,p.NavigationGap);
-  r["UiPlaySize"]=p.PlaySize;r["UiAlbumButtonHeight"]=p.AlbumButtonHeight;r["UiAlbumColumns"]=p.AlbumColumns;r["UiArtistColumns"]=p.ArtistColumns;r["UiPlaylistColumns"]=p.PlaylistColumns;
+  r["UiPlaySize"]=p.PlaySize;r["UiAlbumButtonHeight"]=p.AlbumActionHeight;r["UiAlbumButtonRadius"]=new CornerRadius(p.AlbumActionHeight/2);r["UiAlbumRimRadius"]=p.AlbumActionHeight/2-1;r["UiAlbumColumns"]=p.AlbumColumns;r["UiArtistColumns"]=p.ArtistColumns;r["UiPlaylistColumns"]=p.PlaylistColumns;
   r["UiCardMargin"]=new Thickness(p.CardGap,0,p.CardGap,p.CardGap+14);r["UiCardDetails"]=p.ShowCardDetails?Visibility.Visible:Visibility.Collapsed;r["UiScrollbarWidth"]=p.ScrollbarWidth;
   r["UiShowRatings"]=p.ShowRatings?Visibility.Visible:Visibility.Collapsed;
  }

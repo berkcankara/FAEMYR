@@ -12,7 +12,13 @@ public static class VisualizationTests
   {
    var pacer=new VisualizerFramePacer();var frames=new List<double>();bool unique=true;
    for(int i=0;i<refresh*4;i++){var time=TimeSpan.FromSeconds(i/(double)refresh);if(pacer.Accept(time))frames.Add(time.TotalMilliseconds);unique&=!pacer.Accept(time);}
-   check(Math.Abs(frames.Count/4d-Math.Min(60,refresh))<1,$"Visualizer keeps stable 60 fps target on a {refresh} Hz compositor");check(unique,$"Repeated compositor timestamps never redraw twice at {refresh} Hz");
+   // Evenly spaced frames (every n-th refresh) at the rate nearest 60 fps:
+   // 120 → 60, 144 → 72, 165 → 55, 240 → 60; 90 Hz and below draw every refresh.
+   int expected=new Dictionary<int,int>{[30]=30,[50]=50,[60]=60,[75]=75,[90]=90,[120]=60,[144]=72,[165]=55,[240]=60}[refresh];
+   var spacing=frames.Skip(12).Zip(frames.Skip(13),(a,b)=>b-a).ToList();
+   check(Math.Abs(frames.Count/4d-expected)<1.5,$"Visualizer draws {expected} fps on a {refresh} Hz compositor ({frames.Count/4d:0.#})");
+   check(spacing.Count>0&&spacing.Max()-spacing.Min()<.5,$"Visualizer frames are evenly spaced on a {refresh} Hz compositor");
+   check(unique,$"Repeated compositor timestamps never redraw twice at {refresh} Hz");
    pacer.Reset();check(pacer.Accept(TimeSpan.Zero)&&pacer.Accept(TimeSpan.FromSeconds(10)),"Pause and long gaps restart frame scheduling without catch-up bursts: "+refresh);
   }
   var timings=new List<object>();

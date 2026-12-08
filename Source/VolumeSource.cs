@@ -4,10 +4,14 @@ using NAudio.Wave;
 namespace Faemyr;
 // The original format and bytes pass through at unity. Attenuation is deliberately
 // reported as sample processing. Never put this provider in a DoP carrier path.
-public sealed class VolumeSource : IWaveProvider
+public sealed class VolumeSource : IWaveProvider,IRealtimeAudio
 {
  readonly IWaveProvider source;readonly bool floating;readonly int bytes;double target,current;
  public WaveFormat WaveFormat=>source.WaveFormat;
+ // After the read-ahead buffer, an empty read means "not ready yet" rather
+ // than the end; pass that on so the output waits instead of draining.
+ public bool EndOfStream=>source is not IRealtimeAudio live||live.EndOfStream;
+ public bool Buffering=>source is IRealtimeAudio live&&live.Buffering;
  public double Level{get=>Volatile.Read(ref target);set=>Volatile.Write(ref target,SafeLevel(value));}
  public static double SafeLevel(double value)=>double.IsFinite(value)?Math.Clamp(value,0,1):0;
  public VolumeSource(IWaveProvider source,double level)

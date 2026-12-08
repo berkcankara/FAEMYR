@@ -90,7 +90,20 @@ public partial class MainWindow
   if(sender is not FrameworkElement{DataContext:AlbumCard card,ContextMenu:{} menu})return;
   menu.Items.Clear();var favorite=new MenuItem{Header=L.T(favorites.IsAlbumFavorite(card.Key)?"Favorilerden çıkar":"Favorile")};
   favorite.Click+=(_,_)=>{if(SaveFavoriteAction(()=>favorites.SetAlbumFavorite(card.Key,!favorites.IsAlbumFavorite(card.Key))))RefreshView();};menu.Items.Add(favorite);
-  var enqueue=new MenuItem{Header="Sıraya ekle"};enqueue.Click+=(_,_)=>EnqueueTracks(AlbumDiscs.Order(library.Where(t=>t.AlbumKey==card.Key)),false);menu.Items.Add(enqueue);
+  var playNext=new MenuItem{Header=L.T("Hemen sonra çal")};playNext.Click+=(_,_)=>EnqueueTracks(AlbumDiscs.Order(library.Where(t=>t.AlbumKey==card.Key)),true);menu.Items.Add(playNext);
+  var enqueue=new MenuItem{Header=L.T("Sıraya ekle")};enqueue.Click+=(_,_)=>EnqueueTracks(AlbumDiscs.Order(library.Where(t=>t.AlbumKey==card.Key)),false);menu.Items.Add(enqueue);
+  var radioItem=new MenuItem{Header=L.T("Bu albümden radyo başlat")};radioItem.Click+=(_,_)=>{if(AlbumRadioSeed(card.Key) is {} seed)StartRadio(seed);};menu.Items.Add(radioItem);
+  menu.Items.Add(new Separator());AddAlbumTagItems(menu,card.Key);
+ }
+ void AddAlbumTagItems(ItemsControl menu,string key)
+ {
+  var edit=new MenuItem{Header=L.T("Albümün etiketlerini düzenle…")};edit.Click+=(_,_)=>EditTags(AlbumDiscs.Order(library.Where(t=>t.AlbumKey==key)));menu.Items.Add(edit);
+  var cover=new MenuItem{Header=library.Any(t=>t.AlbumKey==key&&File.Exists(t.Cover))?L.T("İnternette başka kapak ara…"):L.T("Eksik kapağı internette ara…")};cover.Click+=(_,_)=>FindAlbumCover(key);menu.Items.Add(cover);
+ }
+ void AlbumTags_Click(object sender,RoutedEventArgs e)
+ {
+  if(view!="album"||sender is not Button button)return;e.Handled=true;
+  var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};AddAlbumTagItems(menu,albumKey);button.ContextMenu=menu;menu.IsOpen=true;
  }
  void FavoriteCurrentAlbum_Click(object sender,RoutedEventArgs e)
  {
@@ -99,16 +112,17 @@ public partial class MainWindow
  }
  void UpdateFavoriteControls()
  {
-  FavoriteTabs.Visibility=Visible(view=="favorites");SectionTitle.Visibility=Visible(view is not "album" and not "playlist" and not "favorites" and not "tracks");RatingFilterTools.Visibility=Visible(view=="tracks");
+  FavoriteTabs.Visibility=Visible(view=="favorites");BrowseTabs.Visibility=Visible(view=="browse");SectionTitle.Visibility=Visible(view is not "album" and not "playlist" and not "favorites" and not "tracks" and not "browse");RatingFilterTools.Visibility=Visible(view=="tracks");
   foreach(var button in new[]{FavoriteTracksTab,FavoriteAlbumsTab})
   {
    bool active=button==(favoritesTab=="tracks"?FavoriteTracksTab:FavoriteAlbumsTab);
-   button.SetResourceReference(Control.BackgroundProperty,active?"Accent":"ControlSurface");button.SetResourceReference(Control.ForegroundProperty,active?"OnAccent":"Ink");
+   button.SetResourceReference(Control.BackgroundProperty,active?"Accent":"ControlSurface");button.SetResourceReference(Control.ForegroundProperty,active?"OnAccent":"Ink");System.Windows.Automation.AutomationProperties.SetItemStatus(button,active?L.T("seçili"):"");
   }
-  FavoriteAlbumButton.Visibility=Visible(view=="album");
+  FavoriteAlbumButton.Visibility=AlbumTagsButton.Visibility=Visible(view=="album");
   AlbumQualityBadge.Visibility=Visible(view=="album"&&InterfaceSettings.Current.ShowAlbumQuality);
   AlbumFavoriteIcon.Icon=favorites.IsAlbumFavorite(albumKey)?"heart-filled":"heart";
-  FavoriteAlbumButton.ToolTip=favorites.IsAlbumFavorite(albumKey)?"Albümü favorilerden çıkar":"Albümü favorilere ekle";
+  FavoriteAlbumButton.ToolTip=L.T(favorites.IsAlbumFavorite(albumKey)?"Albümü favorilerden çıkar":"Albümü favorilere ekle");
+  System.Windows.Automation.AutomationProperties.SetName(FavoriteAlbumButton,(string)FavoriteAlbumButton.ToolTip);
  }
  void ShowFavoritesEmpty(string title,string hint)
  {

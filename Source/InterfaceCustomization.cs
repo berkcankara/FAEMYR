@@ -24,15 +24,17 @@ public partial class MainWindow
   TransportControlsHost.RowDefinitions[0].Height=new GridLength(Math.Max(52,p.PlaySize+4));TransportControlsHost.RowDefinitions[1].Height=new GridLength(p.ShowVolume?24:0);
   double sidePadding=Math.Clamp((p.SidebarWidth-156)/2,12,22);SidebarBorder.Padding=new Thickness(Math.Max(4,sidePadding-8),22,Math.Max(4,sidePadding-8),14);
   MainContent.Margin=new Thickness(p.ContentPadding,p.ContentPadding-2,p.ContentPadding-4,Math.Max(10,p.ContentPadding-12));
-  AlbumHero.Margin=new Thickness(-p.ContentPadding,-(p.ContentPadding-2),-(p.ContentPadding-4),0);ArtistHero.Margin=new Thickness(-p.ContentPadding,-(p.ContentPadding-2),-(p.ContentPadding-4),22);
+  ArtistHero.Margin=new Thickness(-p.ContentPadding,-(p.ContentPadding-2),-(p.ContentPadding-4),22);
   foreach(var cover in new[]{AmbientCover,PreviousAmbientCover}){cover.Opacity=p.ArtworkOpacity/100;if(cover.Effect is BlurEffect effect)effect.Radius=p.ArtworkBlur;}
   ApplyDetailsPanelLayout(p.ShowRightPanel);
   SignalBox.Visibility=Visible(p.ShowSignal);UpdatePlayerBoxAlignment();
   foreach(var module in new[]{TransportBox,ScopeFrame,SignalBox})
   {
    module.SetResourceReference(Border.BackgroundProperty,p.PlayerFrames?"ModulePlayerSurface":"PlayerSurface");
-   module.BorderThickness=new Thickness(p.PlayerFrames?.7:0);module.PlainPresentation=!p.PlayerFrames;
+   // While the glass layer is shown it draws the cards; drawing them here too would double them.
+   module.BorderThickness=new Thickness(p.PlayerFrames?.7:0);module.PlainPresentation=!p.PlayerFrames||fullscreenGlass?.Visibility==Visibility.Visible;
   }
+  ApplyFullscreenStyle();ApplyFullscreenVisualizer(true);
   VolumeControls.Visibility=Visible(p.ShowVolume);ShuffleButton.Visibility=Visible(p.ShowShuffle);RepeatButton.Visibility=Visible(p.ShowRepeat);
   Scope.Visibility=Visible(p.ShowVisualizer);Scope.MaximumFramesPerSecond=p.VisualizerFps;Scope.TraceWidth=p.TraceWidth;Scope.GlowOpacity=p.TraceGlow/100;Scope.Opacity=p.TraceOpacity/100;
   if(p.LyricsGlow)LyricsCard.SetResourceReference(InnerAccentBorder.GlowBrushProperty,"LyricsAccent");else LyricsCard.GlowBrush=Brushes.Transparent;
@@ -51,12 +53,15 @@ public partial class MainWindow
  void UpdateArtworkClip(){double radius=InterfaceSettings.Current.CardRadius;AlbumArtwork.Clip=new RectangleGeometry(new Rect(0,0,Math.Max(0,AlbumArtwork.ActualWidth),Math.Max(0,AlbumArtwork.ActualHeight)),radius,radius);}
  void ApplyInterfaceView()
  {
-  var p=InterfaceSettings.Current;bool hero=view is "album" or "playlist",collection=view is "albums" or "artists" or "artist" or "playlists"||view=="favorites"&&favoritesTab=="albums";
+  var p=InterfaceSettings.Current;bool hero=view is "album" or "playlist",collection=view is "albums" or "artists" or "artist" or "playlists" or "stats"||view=="favorites"&&favoritesTab=="albums"||view=="browse"&&!BrowseShowsTracks;
   LibraryStats.Visibility=Visible(p.ShowLibraryStats&&!hero&&view!="artist");
   Tracks.RowHeight=Math.Max(p.RowHeight,25*p.FontScale/100+10)+(hero?6:0);
   Tracks.SetResourceReference(DataGrid.AlternatingRowBackgroundProperty,p.AlternatingRows?"AlternateSurface":"Canvas");if(!p.AlternatingRows)Tracks.AlternatingRowBackground=Brushes.Transparent;
   TrackFavoriteColumn.Visibility=Visible(p.ShowTrackFavorites);NumberColumn.Visibility=Visible(p.ShowTrackNumbers&&view!="tracks");ArtistColumn.Visibility=Visible(p.ShowArtists&&(!hero||p.ArtistsInAlbums));FormatColumn.Visibility=Visible(p.ShowFormats);BitrateColumn.Visibility=Visible(p.ShowBitrate&&(hero||p.TechnicalColumnsEverywhere));WaveformColumn.Visibility=Visible(p.ShowWaveforms&&(hero||p.TechnicalColumnsEverywhere));DurationColumn.Visibility=Visible(p.ShowDurations);ArtistColumn.Width=p.ArtistColumnWidth;
-  TrackArea.Margin=hero?new Thickness(8-p.ContentPadding,8,8-(p.ContentPadding-4),8-Math.Max(10,p.ContentPadding-12)):collection?new Thickness(0):new Thickness(-p.ContentPadding,0,-(p.ContentPadding-4),-Math.Max(10,p.ContentPadding-12));
+  // On album and playlist pages one frame holds the header and the list, 8 px
+  // from every edge of the content area; the header scrolls inside it.
+  Grid.SetRow(TrackArea,hero?0:3);Grid.SetRowSpan(TrackArea,hero?4:1);
+  TrackArea.Margin=hero?new Thickness(8-p.ContentPadding,8-(p.ContentPadding-2),8-(p.ContentPadding-4),8-Math.Max(10,p.ContentPadding-12)):collection?new Thickness(0):new Thickness(-p.ContentPadding,0,-(p.ContentPadding-4),-Math.Max(10,p.ContentPadding-12));
   TrackListFrame.Visibility=Tracks.Visibility;TrackListFrame.PlainPresentation=!hero;
   TrackListFrame.BorderThickness=new Thickness(hero?.7:0);TrackListFrame.Padding=new Thickness(hero?8:0);
   RoundedClip.SetRadius(TrackListViewport,hero?p.PanelRadius:0);

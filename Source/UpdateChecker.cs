@@ -1,0 +1,87 @@
+using System.IO;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Faemyr;
+public sealed record UpdateInfo(Version Version,string Tag,string PageUrl,string? SetupUrl,string? SetupName,long SetupBytes,string? SumsUrl);
+public sealed class UpdatePreferences
+{
+ public bool AutoCheck{get;set;}=true;
+ public DateTimeOffset LastCheck{get;set;}
+ public string? Latest{get;set;}
+ public string? Skipped{get;set;}
+ public static string Path=>System.IO.Path.Combine(Paths.Data,"update-settings.json");
+ public static UpdatePreferences Load()=>PlayerJson.Read<UpdatePreferences>(Path)??new();
+ public void Save()=>PlayerJson.Write(Path,this);
+}
+// Asks GitHub for the latest release, at most once a day and only when the
+// user allows it. Only the release list is requested; nothing about the user,
+// the library or the computer is sent. A setup is downloaded only on request
+// and run only after its SHA-256 matches the release's SHA256SUMS.txt.
+public static class UpdateChecker
+{
+ public const string Repository="berkcankara/FAEMYR";
+ public static string LatestApi=>$"https://api.github.com/repos/{Repository}/releases/latest";
+ public static string ReleasesPage=>$"https://github.com/{Repository}/releases/latest";
+ // Tests replace the network.
+ public static Func<HttpMessageHandler>? HandlerFactory{get;set;}
+ static HttpClient Client(TimeSpan timeout)
+ {
+  var client=HandlerFactory is {} factory?new HttpClient(factory(),true):new HttpClient();client.Timeout=timeout;
+  // A generic client name, as GitHub requires one; no personal details.
+  client.DefaultRequestHeaders.UserAgent.ParseAdd("Faemyr-update-check");client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");return client;
+ }
+ public static bool InstalledWithSetup=>File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory,"unins000.exe"));
+ public static Version Current=>Parse(AppBrand.Version)??new Version(0,0,0);
+ public static Version? Parse(string? tag)
+ {
+  if(string.IsNullOrWhiteSpace(tag))return null;string text=tag.Trim().TrimStart('v','V');int cut=text.IndexOfAny(['-','+',' ']);if(cut>0)text=text[..cut];
+  return Version.TryParse(text,out var version)?new Version(version.Major,version.Minor,Math.Max(0,version.Build)):null;
+ }
+ public static bool IsNewer(Version candidate,Version current)=>candidate>current;
+ // Null when there is nothing newer; throws on network or format problems.
+ public static async Task<UpdateInfo?> CheckAsync(CancellationToken ct=default)
+ {
+  using var client=Client(TimeSpan.FromSeconds(15));
+  using var response=await client.GetAsync(LatestApi,ct);response.EnsureSuccessStatusCode();
+  await using var stream=await response.Content.ReadAsStreamAsync(ct);using var json=await JsonDocument.ParseAsync(stream,cancellationToken:ct);
+  var root=json.RootElement;
+  if(root.TryGetProperty("draft",out var draft)&&draft.ValueKind==JsonValueKind.True||root.TryGetProperty("prerelease",out var pre)&&pre.ValueKind==JsonValueKind.True)return null;
+  string tag=root.GetProperty("tag_name").GetString()??"";var version=Parse(tag)??throw new InvalidDataException("Unrecognised release tag: "+tag);
+  if(!IsNewer(version,Current))return null;
+  string page=root.TryGetProperty("html_url",out var url)?url.GetString()??ReleasesPage:ReleasesPage;
+  string? setupUrl=null,setupName=null,sumsUrl=null;long setupBytes=0;
+  if(root.TryGetProperty("assets",out var assets)&&assets.ValueKind==JsonValueKind.Array)
+   foreach(var asset in assets.EnumerateArray())
+   {
+    string name=asset.GetProperty("name").GetString()??"",link=asset.GetProperty("browser_download_url").GetString()??"";
+    // Only the project's own GitHub downloads (the repository may be renamed).
+    if(!link.StartsWith("https://github.com/"+Repository.Split('/')[0]+"/",StringComparison.OrdinalIgnoreCase))continue;
+    if(name.EndsWith("-Windows-x64-Setup.exe",StringComparison.OrdinalIgnoreCase)){setupUrl=link;setupName=name;setupBytes=asset.TryGetProperty("size",out var size)?size.GetInt64():0;}
+    else if(name.Equals("SHA256SUMS.txt",StringComparison.OrdinalIgnoreCase))sumsUrl=link;
+   }
+  return new(version,tag,page,setupUrl,setupName,setupBytes,sumsUrl);
+ }
+ // Downloads the setup to a private temporary folder and checks it against
+ // SHA256SUMS.txt from the same release. Throws if anything does not match.
+ public static async Task<string> DownloadAsync(UpdateInfo update,IProgress<double>? progress=null,CancellationToken ct=default)
+ {
+  if(update.SetupUrl==null||update.SetupName==null||update.SumsUrl==null)throw new InvalidOperationException("This release has no Windows setup with a checksum.");
+  using var client=Client(TimeSpan.FromMinutes(10));
+  string sums=await client.GetStringAsync(update.SumsUrl,ct);
+  string expected=sums.Split('\n').Select(line=>line.Trim().Split(' ',2,StringSplitOptions.RemoveEmptyEntries)).Where(p=>p.Length==2&&p[1].Trim().TrimStart('*').Equals(update.SetupName,StringComparison.OrdinalIgnoreCase)).Select(p=>p[0].ToLowerInvariant()).FirstOrDefault()??throw new InvalidDataException("The setup is not listed in SHA256SUMS.txt.");
+  string folder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"Faemyr-update");Directory.CreateDirectory(folder);
+  string target=System.IO.Path.Combine(folder,update.SetupName),temp=target+".part";
+  using(var response=await client.GetAsync(update.SetupUrl,HttpCompletionOption.ResponseHeadersRead,ct))
+  {
+   response.EnsureSuccessStatusCode();long total=response.Content.Headers.ContentLength??update.SetupBytes;
+   await using var input=await response.Content.ReadAsStreamAsync(ct);await using var output=File.Create(temp);
+   var buffer=new byte[81920];long done=0;int read;
+   while((read=await input.ReadAsync(buffer,ct))>0){await output.WriteAsync(buffer.AsMemory(0,read),ct);done+=read;if(total>0)progress?.Report((double)done/total);}
+  }
+  string actual;using(var file=File.OpenRead(temp))actual=Convert.ToHexString(await SHA256.HashDataAsync(file,ct)).ToLowerInvariant();
+  if(actual!=expected){File.Delete(temp);throw new InvalidDataException("The downloaded setup does not match its published checksum; it was deleted.");}
+  File.Move(temp,target,true);return target;
+ }
+}

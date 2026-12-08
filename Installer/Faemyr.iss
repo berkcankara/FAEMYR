@@ -13,8 +13,10 @@ AppId={{143BE633-E847-4713-BCF1-23517D58B46E}
 AppName=Faemyr
 AppVersion={#AppVersion}
 AppPublisher=Faemyr
-AppPublisherURL=https://github.com/berkcankara/FAEMYR-Lossless-Music-Player
-AppSupportURL=https://github.com/berkcankara/FAEMYR-Lossless-Music-Player/issues
+AppPublisherURL=https://github.com/berkcankara/FAEMYR
+AppSupportURL=https://github.com/berkcankara/FAEMYR/issues
+AppCopyright=© 2026 Berkcan Kara. All rights reserved.
+LicenseFile={#PayloadDir}\LICENSE.txt
 DefaultDirName={localappdata}\Programs\Faemyr
 DefaultGroupName=Faemyr
 PrivilegesRequired=lowest
@@ -41,6 +43,10 @@ UsePreviousTasks=yes
 SetupLogging=yes
 #ifdef TestBuild
 CreateUninstallRegKey=no
+#endif
+#ifdef Sign
+SignTool=faemyrsign
+SignedUninstaller=yes
 #endif
 
 [Languages]
@@ -71,6 +77,8 @@ Type: files; Name: "{app}\Lyra.dll"; Check: IsLegacyInstall
 Type: files; Name: "{app}\Lyra.deps.json"; Check: IsLegacyInstall
 Type: files; Name: "{app}\Lyra.runtimeconfig.json"; Check: IsLegacyInstall
 Type: files; Name: "{app}\Lyra.pdb"; Check: IsLegacyInstall
+; Up to 0.10.55 the bundled FFmpeg was a GPLv3 build; its licence text no longer applies.
+Type: files; Name: "{app}\licenses\FFmpeg-LICENSE.txt"
 
 [Icons]
 Name: "{userprograms}\Faemyr\Faemyr"; Filename: "{app}\Faemyr.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Faemyr-brand-v2.ico"; Tasks: startmenu

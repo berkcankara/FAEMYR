@@ -29,9 +29,9 @@ public partial class MainWindow
  {
   UpdateStreamTrack();var current=queueIndex>=0&&queueIndex<queue.Count?queue[queueIndex]:null;if(remember)RememberQueue();change();queueIndex=current==null?-1:queue.IndexOf(current);if(queueIndex<0&&now!=null)queueIndex=queue.FindIndex(t=>t.Path==now.Path);order.Reset(queue.Count,queueIndex);afterReset?.Invoke();UpdateNextTrack();if(view=="queue")RefreshView();UpdateQueueTools();SaveSession(false);_=RebuildPlaybackPlan();
  }
- void UndoQueue(){if(!queueUndo.TryPop(out var saved))return;ChangeQueue(()=>{queue.Clear();queue.AddRange(saved.Tracks);},()=>{if(queueIndex==saved.Index)order.Restore(saved.Order);},remember:false);if(!audio.IsPlaying&&!audio.IsPaused)queueIndex=saved.Index;UpdateQueueTools();}
+ void UndoQueue(){if(!queueUndo.TryPop(out var saved))return;StopRadio();ChangeQueue(()=>{queue.Clear();queue.AddRange(saved.Tracks);},()=>{if(queueIndex==saved.Index)order.Restore(saved.Order);},remember:false);if(!audio.IsPlaying&&!audio.IsPaused)queueIndex=saved.Index;UpdateQueueTools();}
  void UndoQueue_Click(object sender,RoutedEventArgs e)=>UndoQueue();
- void UpdateQueueTools(){if(QueueTools!=null){QueueTools.Visibility=Visible(view=="queue");UndoQueueButton.IsEnabled=queueUndo.Count>0;}}
+ void UpdateQueueTools(){if(QueueTools!=null){QueueTools.Visibility=Visible(view=="queue");UndoQueueButton.IsEnabled=queueUndo.Count>0;UpdateRadioButton();}}
  void EnqueueTracks(IEnumerable<Track> tracks,bool next)
  {
   var additions=tracks.Select(t=>t.Copy()).ToArray();if(additions.Length==0)return;int at=next?Math.Clamp(queueIndex+1,0,queue.Count):queue.Count;

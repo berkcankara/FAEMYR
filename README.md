@@ -1,6 +1,6 @@
 # Faemyr — Local Music Player
 
-Faemyr is a customizable, local-first music player for Windows, combining high-resolution audio with a modern modular interface and a personal music library. Current version: **0.10.54**.
+Faemyr is a customizable, local-first music player for Windows, combining high-resolution audio with a modern modular interface and a personal music library. Current version: **0.10.55**.
 
 Faemyr plays the music files on your computer. Library scanning, artwork and audio visualization work locally. Optional online lyrics, artist photographs and Wikipedia summaries require an internet connection. The interface is available in English and Turkish. 
 
@@ -97,10 +97,30 @@ To build the Windows installer and portable ZIP using Inno Setup 7:
 
 Packages are written to `.artifacts`. The packaging script excludes personal data, library databases, caches and debugging files. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
+To sign the packages, pass the SHA-1 thumbprint of a code-signing certificate from your certificate store (and optionally the path to `signtool.exe` from the Windows SDK). `Faemyr.exe`, `Faemyr.dll`, the setup and its uninstaller are signed and timestamped, and the script stops if the setup's signature is not valid:
+
+```powershell
+./Installer/build-installer.ps1 -CompilerPath '...\ISCC.exe' -SignCertificateThumbprint '<thumbprint>'
+```
+
 The external command-line tools used during playback belong in `App/tools`: `ffmpeg.exe`, `ffprobe.exe` and `wvunpack.exe`. Those binaries are not committed to the source repository. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for versions, licenses and source references.
+
+FFmpeg is Faemyr's own LGPL, audio-only build. To rebuild it, install [MSYS2](https://www.msys2.org). In an MSYS2 shell, install the toolchain with `pacman -S make diffutils pkgconf mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-zlib`. Then download the official source tarball and its signature from https://ffmpeg.org/releases/ and run:
+
+```powershell
+./Installer/build-ffmpeg.ps1 -SourceArchive 'ffmpeg-9.0.3.tar.xz' -MsysRoot 'C:\msys64' -OutputDirectory '.artifacts/ffmpeg'
+```
+
+Copy the resulting `ffmpeg.exe` and `ffprobe.exe` to `App/tools` and `FFmpeg-build.txt` to `licenses/`.
+
+The packaging script also requires the corresponding source archives in `licenses/sources`. These are local files, not part of Git:
+- `ffmpeg-<version>.tar.xz` and its `.asc` signature;
+- `taglib-sharp-2.3.0.0-source.tar.gz`: the `TaglibSharp-2.3.0.0` tag of https://github.com/mono/taglib-sharp, without `src/TaglibSharp.Tests` and `examples/covers`.
 
 ## Distribution and licenses
 
-The repository contains source code, icon assets and third-party license notices, not your music library or personal application data. Large downloadable packages are distributed through GitHub Releases. 
+Faemyr is © 2026 Berkcan Kara. All rights reserved. The official releases are free to download and use; the source code is published for reading and review. See [LICENSE.md](LICENSE.md).
 
-The application and installer are not digitally signed. The current packages are development distributions; the corresponding source provision and license notices for third-party components must be completed before public binary distribution. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [licenses](licenses). No separate open-source license has been chosen for Faemyr's own source code; third-party licenses apply to their respective components.
+The repository contains source code, icon assets and third-party license notices, not your music library or personal application data. Large downloadable packages are distributed through GitHub Releases.
+
+Third-party components keep their own licenses; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [licenses](licenses). Every package includes the license texts and the corresponding source code of the LGPL components (FFmpeg and TagLibSharp). The application and installer are not digitally signed yet.

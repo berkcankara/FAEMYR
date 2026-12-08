@@ -31,7 +31,7 @@ public partial class MainWindow
     catch{database.Dispose();throw;}
    });
    if(closed){loaded.Store.Dispose();return;}
-   store=loaded.Store;favorites=loaded.Favorites;listening=loaded.History;library.AddRange(loaded.Tracks);StartupMetrics.Mark("libraryLoaded");
+   store=loaded.Store;favorites=loaded.Favorites;listening=loaded.History;playLog=new PlayLog(Paths.Data);library.AddRange(loaded.Tracks);StartupMetrics.Mark("libraryLoaded");
    try
    {
     string path=Path.Combine(Paths.Data,"queue.json");
@@ -76,7 +76,7 @@ public partial class MainWindow
   var id=(DeviceChoice.SelectedItem as DeviceOption)?.Id;
   try
   {
-   var devices=await Task.Run(AudioEngine.Devices);if(closed)return;id=audioPreferences.DeviceId;
+   var devices=await Task.Run(AudioEngine.OutputDevices);if(closed)return;id=audioPreferences.DeviceId;
    var options=new List<DeviceOption>{new(null,L.T("Windows varsayılan aygıtı"))};options.AddRange(devices.Select(x=>new DeviceOption(x.Id,x.Name)));
    if(id!=null&&!options.Any(x=>x.Id==id))options.Add(new(id,L.T("Kayıtlı aygıt · bağlı değil")));
    updatingAudioChoices=true;try{DeviceChoice.ItemsSource=options;DeviceChoice.SelectedItem=options.FirstOrDefault(x=>x.Id==id)??options[0];}finally{updatingAudioChoices=false;}

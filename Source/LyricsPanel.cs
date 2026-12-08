@@ -36,7 +36,12 @@ public partial class MainWindow
   lyrics=new(Path.Combine(Paths.Data,"lyrics"));
   lyricsPreferences=PlayerJson.Read<LyricsPreferences>(LyricsSettingsPath)??new();
  }
- void UpdateLyricsVisibility()=>LyricsCard.Visibility=Visible((fullscreenPlayer?fullscreenLyrics:panelPreferences.ShowLyrics)&&now!=null);
+ void UpdateLyricsVisibility()
+ {
+  // The panel beside the visualizer opens or closes as a track starts or stops.
+  if(fullscreenPlayer&&fullscreenVisualizerLyricsPanel!=null&&FullscreenVisualizerLyricsShown!=(fullscreenVisualizerLyricsPanel.Visibility==Visibility.Visible)){UpdateFullscreenVisualizerLyrics(false);return;}
+  LyricsCard.Visibility=Visible((fullscreenPlayer?FullscreenLyricsWanted:panelPreferences.ShowLyrics)&&now!=null);
+ }
  void CloseLyrics(){SmoothScroll.Cancel(LyricsScroll);lyricsCts?.Cancel();lyrics?.Dispose();}
  async void SelectLyricsTrack(Track track)
  {

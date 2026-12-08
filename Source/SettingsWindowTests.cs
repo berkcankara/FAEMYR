@@ -49,6 +49,26 @@ public static class SettingsWindowTests
    Click(Field<Button>(window,"NavTracks"));Click(Nodes(dialog!).OfType<Button>().Single(b=>Equals(b.Content,"Kaydet")));window.UpdateLayout();
    Check(!dialog!.IsVisible&&Field<Window?>(window,"settingsWindow")==null&&InterfaceSettings.Current.SidebarWidth==240&&InterfacePreferences.Load(InterfaceSettings.Path).SidebarWidth==240&&Field<string>(window,"view")=="tracks","Save closes settings, keeps the change and the page the user moved to");
    Call(window,"OpenSettings","appearance");Call(window,"OpenSettings","audio");Check(Application.Current.Windows.OfType<Window>().Count(w=>w.Title=="Faemyr — Ayarlar")==1,"Opening settings again reuses the open window");
+   // The redesigned window: nine categories, aliases for older section names, search.
+   dialog=Field<Window?>(window,"settingsWindow");dialog!.UpdateLayout();
+   string[] categories=["general","appearance","layout","player","audio","equalizer","library","accounts","maintenance"];
+   var navigation=Nodes(dialog).OfType<Button>().Select(b=>AutomationProperties.GetAutomationId(b)).Where(id=>id.StartsWith("SettingsNav_")).Select(id=>id[12..]).ToArray();
+   Check(navigation.SequenceEqual(categories),"Settings has nine categories in order",new{navigation});
+   var pages=Nodes(dialog).OfType<SettingsPage>().ToList();string Shown()=>string.Join(",",pages.Where(p=>p.Visibility==Visibility.Visible).Select(p=>p.Category.Id));
+   var groups=pages.SelectMany(p=>p.AllGroups.Select(g=>(p,g))).ToList();
+   Check(groups.Count>=30&&groups.All(x=>x.g.Category==x.p.Category.Id)&&pages.All(p=>p.AllGroups.Any()),"Every section's groups land in the category they name and no category is empty",new{groups=groups.Count});
+   var audioPage=pages.Single(p=>p.Category.Id=="audio");
+   Check(Shown()=="audio"&&audioPage.Advanced is {Expanded:false}&&audioPage.Advanced.Body.Children.OfType<SettingsGroup>().Any(g=>g.Key=="dsd"),"Rarely needed audio settings start in a closed Advanced part",new{shown=Shown()});
+   Call(window,"OpenSettings","panel");Check(Shown()=="layout","An older section name (right panel) opens the category that now holds it",new{shown=Shown()});
+   Call(window,"OpenSettings","scrobbling");Check(Shown()=="accounts","Scrobbling opens the Accounts category",new{shown=Shown()});
+   var search=Nodes(dialog).OfType<TextBox>().Single(t=>AutomationProperties.GetAutomationId(t)=="SettingsSearch");
+   List<SettingsRow> Rows()=>pages.SelectMany(p=>p.AllGroups).Where(g=>g.Visibility==Visibility.Visible).SelectMany(g=>g.Rows.Children.OfType<SettingsRow>()).Where(r=>r.Visibility==Visibility.Visible).ToList();
+   search.Text="crossfade";var rows=Rows();
+   Check(Shown()=="audio"&&rows.Count>=1&&rows.All(r=>r.SearchText.Contains("Crossfade",StringComparison.OrdinalIgnoreCase)),"Search narrows the window to the matching settings",new{shown=Shown(),rows=rows.Count});
+   search.Text="sıfırla";Check(Shown().Split(',').Length>=3&&Rows().Count>=3,"Search shows matches from every category at once",new{shown=Shown()});
+   search.Text="ASIO Native";Check(Shown()=="audio"&&audioPage.Advanced!.Expanded,"Search opens Advanced when a match is inside it",new{shown=Shown()});
+   search.Text="qqqzzz";var none=Nodes(dialog).OfType<TextBlock>().FirstOrDefault(t=>t.Text.Contains("qqqzzz"));Check(Shown()==""&&none is {Visibility:Visibility.Visible},"Search says when nothing matches");
+   search.Text="";Check(Shown()=="accounts"&&!audioPage.Advanced!.Expanded&&pages.SelectMany(p=>p.AllGroups).All(g=>g.Visibility==Visibility.Visible),"Clearing the search restores the category and closed Advanced parts",new{shown=Shown()});
    Check(!Field<AudioEngine>(window,"audio").DeviceStarted,"Settings window tests never open audio output");
    dialog=Field<Window?>(window,"settingsWindow");Exception? closing=null;try{window.Close();}catch(Exception ex){closing=ex;}window=null;
    Check(closing==null&&!dialog!.IsVisible&&!Application.Current.Windows.OfType<Window>().Any(w=>w.Title=="Faemyr — Ayarlar"),"Closing the player with settings open closes both without errors",new{closing=closing?.Message});

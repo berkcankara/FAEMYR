@@ -51,10 +51,21 @@ for SIZE in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Faemyr.icns"
 
-# Optional FFmpeg helpers for Ogg/Opus/APE/WavPack/DSD (FAEMYR_AUDIO_HELPERS=/dir with ffmpeg + ffprobe).
+# Faemyr licence and the macOS third-party notices (shown in Settings → Bakım).
+cp "$ROOT/LICENSE.md" "$APP/Contents/Resources/LICENSE.txt"
+cp "$ROOT/macOS/THIRD-PARTY-NOTICES-macOS.md" "$APP/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+
+# Optional FFmpeg helpers for Ogg/Opus/APE/WavPack/DSD (FAEMYR_AUDIO_HELPERS=/dir with ffmpeg + ffprobe and
+# FFmpeg-build.txt describing the exact version and configuration). LGPL: the licence text, the build notes and the
+# source offer must travel with the binaries, so a package without them is refused.
 if [[ -n "${FAEMYR_AUDIO_HELPERS:-}" ]]; then
-  mkdir -p "$APP/Contents/Helpers"
+  for NEED in "$FAEMYR_AUDIO_HELPERS/FFmpeg-build.txt" "$ROOT/licenses/FFmpeg-LGPL-2.1.txt" "$ROOT/licenses/FFmpeg-LICENSE.md"; do
+    if [[ ! -s "$NEED" ]]; then echo "Hata: FFmpeg yardımcıları için gereken lisans/derleme dosyası yok: $NEED" >&2; exit 1; fi
+  done
+  mkdir -p "$APP/Contents/Helpers" "$APP/Contents/Resources/licenses"
   for TOOL in ffmpeg ffprobe; do ditto --norsrc --noextattr "$FAEMYR_AUDIO_HELPERS/$TOOL" "$APP/Contents/Helpers/$TOOL"; done
+  cp "$ROOT/licenses/FFmpeg-LGPL-2.1.txt" "$ROOT/licenses/FFmpeg-LICENSE.md" "$APP/Contents/Resources/licenses/"
+  cp "$FAEMYR_AUDIO_HELPERS/FFmpeg-build.txt" "$APP/Contents/Resources/licenses/FFmpeg-build.txt"
 fi
 
 xattr -cr "$APP"

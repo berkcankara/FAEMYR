@@ -113,6 +113,13 @@ struct TitleBar: View {
                 .onChange(of: model.searchPanelOpen) { updateExpanded() }
                 .background(GeometryReader { g in Color.clear.onAppear { model.searchBoxFrame = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { model.searchBoxFrame = g.frame(in: .global) } })
                 Spacer(minLength: 16)
+                if let v = model.availableUpdate {
+                    Button { model.settingsSection = "maintenance"; model.showSettings = true } label: {
+                        Text(trn("Faemyr {0} hazır", v)).font(theme.font(12, .semibold)).foregroundStyle(theme.onAccent)
+                            .padding(.horizontal, 10).frame(height: 24).background(Capsule().fill(theme.accent))
+                    }
+                    .buttonStyle(.plain).help(tr("Bakım ayarlarında güncellemeyi gör")).padding(.trailing, 10)
+                }
                 Button { togglePanel() } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 15, weight: .regular)).foregroundStyle(theme.c("CaptionInk"))
                 }

@@ -1,6 +1,7 @@
 import Foundation
 import FaemyrCore
 import AVFoundation
+import CryptoKit
 
 // Command-line checks for the portable core. Usage: FaemyrSelfTest <audio-or-cue files...>
 let covers = NSTemporaryDirectory() + "faemyr-selftest-covers"
@@ -289,6 +290,14 @@ final class FakeHTTP: @unchecked Sendable {
     func clear() { lock.lock(); requests.removeAll(); lock.unlock() }
     var bodies: [String] { lock.lock(); defer { lock.unlock() }; return requests.compactMap { $0.httpBody.map { String(decoding: $0, as: UTF8.self) } } }
 }
+func SHA256Hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
+extension Process {
+    static func run(_ tool: String, _ args: [String]) throws -> Data {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = args
+        let out = Pipe(); p.standardOutput = out; p.standardError = Pipe(); try p.run()
+        let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return d
+    }
+}
 final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_800_000_000) }
 func makeFlac(_ dir: String, _ name: String, seconds: Double = 2) throws -> String {
     let rate = 44100, frames = Int(Double(rate) * seconds)
@@ -505,6 +514,136 @@ do {
     var inE = 0.0, outE = 0.0
     for i in 0..<48000 { let x = sin(2 * Double.pi * 5000 * Double(i) / 48000); let y = lp.process(x, 0); if i > 4800 { inE += x * x; outE += y * y } }
     check(10 * log10(outE / inE) < -25, "low-pass chain attenuates 5 kHz")
+}
+// Maintenance (UpdateCheckerTests.cs / DataBackupTests.cs / DiagnosticsTests.cs essentials). Isolated temp folders,
+// a fake GitHub endpoint and synthetic data; the real data folder, network and audio devices are never touched.
+do {
+    let root = NSTemporaryDirectory() + "faemyr-selftest-maint-" + UUID().uuidString
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    ErrorLog.folderOverride = root + "/logs"
+
+    // Update check: the newest eligible macOS release, never a Windows-only, foreign-host, unverifiable or draft one.
+    func asset(_ name: String, _ url: String? = nil) -> [String: Any] { ["name": name, "size": 1234, "browser_download_url": url ?? "https://github.com/berkcankara/FAEMYR/releases/download/x/" + name] }
+    func release(_ tag: String, pre: Bool = false, draft: Bool = false, _ assets: [[String: Any]]) -> [String: Any] {
+        ["tag_name": tag, "prerelease": pre, "draft": draft, "html_url": "https://github.com/berkcankara/FAEMYR/releases/tag/" + tag, "assets": assets]
+    }
+    let sums = asset("SHA256SUMS.txt")
+    let list: [[String: Any]] = [
+        release("v0.10.61", [asset("Faemyr-Setup-0.10.61-x64.exe"), asset("Faemyr-0.10.61-win-x64.zip"), sums]),                       // Windows-only latest
+        release("v0.11.0", draft: true, [asset("Faemyr-macOS-arm64-0.11.0.zip"), sums]),                                                 // draft
+        release("macos-v0.10.60-preview", pre: true, [asset("Faemyr-macOS-arm64-0.10.60.zip", "https://evil.example/Faemyr-macOS-arm64-0.10.60.zip"), sums]), // foreign host
+        release("macos-v0.10.59", [asset("Faemyr-macOS-arm64-0.10.59.zip", "https://github.com/berkcankara.evil.com/x/Faemyr-macOS-arm64-0.10.59.zip"), sums]), // look-alike host
+        release("macos-v0.10.58", [asset("Faemyr-macOS-arm64-0.10.58.zip")]),                                                           // no SHA256SUMS
+        release("macos-v0.10.57-preview", pre: true, [asset("Faemyr-macOS-x86_64-0.10.57.zip"), asset("Faemyr-macOS-arm64-0.10.57.zip"), sums]),
+        release("macos-v0.10.56", [asset("Faemyr-macOS-arm64-0.10.56.dmg"), sums]),
+        release("v0.10.53", [asset("Faemyr-macOS-arm64-0.10.53.zip"), sums]),                                                            // older
+    ]
+    let body = try JSONSerialization.data(withJSONObject: list)
+    let preview = try UpdateChecker.choose(body, current: "0.10.54", allowPrerelease: true, arch: "arm64")
+    check(preview?.version == "0.10.57" && preview?.assetName == "Faemyr-macOS-arm64-0.10.57.zip" && preview?.prerelease == true, "update: preview build gets the newest verifiable macOS pre-release for its architecture")
+    let intel = try UpdateChecker.choose(body, current: "0.10.54", allowPrerelease: true, arch: "x86_64")
+    check(intel?.assetName == "Faemyr-macOS-x86_64-0.10.57.zip", "update: Intel Mac gets the Intel package")
+    let final = try UpdateChecker.choose(body, current: "0.10.54", allowPrerelease: false, arch: "arm64")
+    check(final?.version == "0.10.56" && final?.prerelease == false, "update: a final build is never offered a pre-release")
+    check(try UpdateChecker.choose(body, current: "0.10.57", allowPrerelease: true, arch: "arm64") == nil, "update: nothing newer → nil (Windows-only, draft, foreign host, no checksum skipped)")
+    check(try UpdateChecker.choose(Data(#"[{"tag_name":"v0.10.62","assets":[]}]"#.utf8), current: "0.10.54", allowPrerelease: true) == nil, "update: Windows-only latest alone offers nothing")
+    check(UpdateChecker.parse("macos-v0.10.54-preview") == [0, 10, 54] && UpdateChecker.parse("v1.2") == [1, 2, 0] && UpdateChecker.parse("preview") == nil, "update: tag versions parse")
+    check((try? UpdateChecker.choose(Data("{\"message\":\"rate limited\"}".utf8), current: "0.10.54", allowPrerelease: true)) == nil, "update: an error object is refused")
+
+    let http = FakeHTTP()
+    let payload = Data("pretend zip".utf8)
+    let goodHash = SHA256Hex(payload)
+    http.reply = { r in
+        let u = r.url!.absoluteString
+        if u.contains("api.github.com") { return (body, 200, [:]) }
+        if u.hasSuffix("SHA256SUMS.txt") { return (Data("\(goodHash) *Faemyr-macOS-arm64-0.10.57.zip\n\(String(repeating: "0", count: 64))  Faemyr-macOS-arm64-0.10.56.dmg\n".utf8), 200, [:]) }
+        return (payload, 200, [:])
+    }
+    let transport: UpdateChecker.Transport = { let r = try http.handle($0); return (r.0, r.1) }
+    let checked = try await UpdateChecker.check(transport: transport, current: "0.10.54", allowPrerelease: true)
+    let listRequest = http.requests.first
+    check(listRequest?.url?.absoluteString == "https://api.github.com/repos/berkcankara/FAEMYR/releases?per_page=30" && listRequest?.value(forHTTPHeaderField: "User-Agent") == "Faemyr-update-check", "update: asks /releases?per_page=30 with a generic User-Agent")
+    check(!(listRequest?.allHTTPHeaderFields ?? [:]).values.contains { $0.contains("@") || $0.contains(NSUserName()) }, "update: no personal data in the request")
+    let downloads = root + "/downloads"
+    let saved = try await UpdateChecker.download(checked!, to: downloads, transport: transport)
+    check(FileManager.default.contents(atPath: saved) == payload, "update: verified package saved")
+    do { _ = try await UpdateChecker.download(final!, to: downloads, transport: transport); check(false, "update: checksum mismatch must fail") }
+    catch { check(!FileManager.default.fileExists(atPath: downloads + "/Faemyr-macOS-arm64-0.10.56.dmg"), "update: checksum mismatch → nothing saved") }
+    let unlisted = UpdateInfo(version: "0.10.57", tag: "t", pageURL: "", assetURL: "https://github.com/berkcankara/FAEMYR/x/Other.zip", assetName: "Other.zip", assetBytes: 1, sumsURL: "https://github.com/berkcankara/FAEMYR/x/SHA256SUMS.txt", prerelease: true)
+    do { _ = try await UpdateChecker.download(unlisted, to: downloads, transport: transport); check(false, "update: unlisted package must fail") } catch { check(true, "update: a package missing from SHA256SUMS.txt is refused") }
+    let evil = UpdateInfo(version: "0.10.57", tag: "t", pageURL: "", assetURL: "https://evil.example/Faemyr-macOS-arm64-0.10.57.zip", assetName: "Faemyr-macOS-arm64-0.10.57.zip", assetBytes: 1, sumsURL: "https://github.com/berkcankara/FAEMYR/x/SHA256SUMS.txt", prerelease: true)
+    http.clear()
+    do { _ = try await UpdateChecker.download(evil, to: downloads, transport: transport); check(false, "update: foreign host must fail") } catch { check(http.requests.isEmpty, "update: a foreign download host is never contacted") }
+    check(UpdateChecker.expectedHash("\(goodHash)  a.zip\nbad line\n", for: "A.ZIP") == goodHash, "update: SHA256SUMS lines parse")
+
+    // Backups.
+    let data = root + "/data"
+    try FileManager.default.createDirectory(atPath: data + "/covers", withIntermediateDirectories: true)
+    do {
+        let store = try LibraryStore(directory: data)
+        let t = Track(); t.path = "/m/a.flac"; t.title = "Original"; store.save(t)
+        try "{\"Volume\":0.5}".write(toFile: data + "/player-settings.json", atomically: true, encoding: .utf8)
+        try "{\"Enabled\":true}".write(toFile: data + "/scrobble-settings.json", atomically: true, encoding: .utf8)
+        try "{}\n".write(toFile: data + "/listening-log.jsonl", atomically: true, encoding: .utf8)
+        try Data(repeating: 1, count: 100).write(to: URL(fileURLWithPath: data + "/covers/x.jpg"))
+        let start = Date().addingTimeInterval(-3 * 86400)   // in the past, so the safety copy is the newest
+        let first = try DataBackup.create("daily", data: data, now: start)
+        let listed = DataBackup.list(data)
+        let names = String(decoding: try Process.run("/usr/bin/unzip", ["-Z1", first!]), as: UTF8.self).split(separator: "\n").map(String.init)
+        check(listed.count == 1 && listed[0].reason == "daily" && Set(names) == ["library.db", "player-settings.json", "scrobble-settings.json", "listening-log.jsonl", "manifest.json"], "backup: data files and manifest, no covers or caches")
+        check(!DataBackup.due(start.addingTimeInterval(3600), data: data) && DataBackup.due(start.addingTimeInterval(21 * 3600), data: data), "backup: due after 20 hours")
+        for i in 1...8 { try DataBackup.create("daily", data: data, now: start.addingTimeInterval(Double(i) * 60)) }
+        check(DataBackup.list(data).count == DataBackup.keep && !first!.fileExists, "backup: only the last \(DataBackup.keep) are kept")
+        // Restore: change things, pick a backup, apply at "startup".
+        let chosen = DataBackup.list(data)[2]
+        try "{\"Volume\":0.9}".write(toFile: data + "/player-settings.json", atomically: true, encoding: .utf8)
+        let changed = Track(); changed.path = "/m/a.flac"; changed.title = "Changed"; store.save(changed)
+        try DataBackup.scheduleRestore(chosen.path, data: data)
+        check(DataBackup.restorePending(data), "restore: marker written, nothing replaced yet")
+        check(String(decoding: FileManager.default.contents(atPath: data + "/player-settings.json")!, as: UTF8.self).contains("0.9"), "restore: running state untouched until restart")
+    }
+    try "x".write(toFile: data + "/library.db-wal", atomically: true, encoding: .utf8)
+    check(DataBackup.applyPendingRestore(data) != nil && !DataBackup.restorePending(data), "restore: applied at startup, marker removed")
+    check(String(decoding: FileManager.default.contents(atPath: data + "/player-settings.json")!, as: UTF8.self).contains("0.5"), "restore: settings back")
+    check(!FileManager.default.fileExists(atPath: data + "/library.db-wal"), "restore: stale WAL removed")
+    check((try LibraryStore(directory: data)).load().first?.title == "Original", "restore: library database back")
+    let safety = DataBackup.list(data).first { $0.reason == "before-restore" }
+    let safetySettings = safety.flatMap { try? Process.run("/usr/bin/unzip", ["-p", $0.path, "player-settings.json"]) }.map { String(decoding: $0, as: UTF8.self) }
+    check(safetySettings?.contains("0.9") == true, "restore: the state before the restore was backed up first")
+    check((try? DataBackup.scheduleRestore(data + "/missing.zip", data: data)) == nil, "restore: a missing backup is refused")
+
+    // Error log: redaction, rotation, and a log that cannot be written.
+    let music = "/Volumes/Music Drive/Lossless"
+    let redacted = ErrorLog.redact("open failed: \(music)/Secret Artist/Hidden Album/01 Song.flac: bad\nhome \(NSHomeDirectory())/Documents\nroot \(music)", musicFolders: [music])
+    check(redacted.contains("<music folder 1>/….flac") && !redacted.contains("Secret") && !redacted.contains("Hidden") && redacted.contains("~/Documents") && !redacted.contains(NSHomeDirectory()) && redacted.contains("root <music folder 1>"), "log: music folders and home redacted, file type kept")
+    check(!ErrorLog.redact("user \(NSUserName()) here").contains(NSUserName()), "log: account name redacted")
+    ErrorLog.musicRoots = [music]
+    ErrorLog.note("Scan", "failed \(music)/A/B.flac")
+    let chunk = String(repeating: "x", count: 600 * 1024)
+    for _ in 0..<6 { ErrorLog.note("Test", chunk) }
+    ErrorLog.flush()
+    let logs = ErrorLog.files
+    let sizes = logs.map { ((try? FileManager.default.attributesOfItem(atPath: $0))?[.size] as? Int64) ?? 0 }
+    check(logs.count == ErrorLog.keep && sizes.allSatisfy { $0 < 2 * ErrorLog.maxBytes } && !FileManager.default.fileExists(atPath: ErrorLog.filePath + ".3"), "log: rotates at 1 MB and keeps three files")
+    ErrorLog.folderOverride = "/dev/null/not-a-folder"
+    ErrorLog.note("Test", "cannot be written"); ErrorLog.write("Test", CocoaError(.fileWriteNoPermission)); ErrorLog.flush()
+    check(true, "log: an unwritable log never throws or crashes")
+    ErrorLog.folderOverride = root + "/logs"
+    ErrorLog.note("Scan", "failed \(music)/Secret Artist/B.flac"); ErrorLog.flush()
+
+    // Diagnostics: what helps, nothing personal.
+    try "{\"Favorites\":[\"Secret Artist\"]}".write(toFile: data + "/favorites.json", atomically: true, encoding: .utf8)
+    try "{\"Volume\":0.5,\"OutputDevice\":\"x\"}".write(toFile: data + "/player-settings.json", atomically: true, encoding: .utf8)
+    let secret = Track(); secret.path = music + "/Secret Artist/Secret Song.flac"; secret.title = "Secret Song"; secret.artist = "Secret Artist"; secret.codec = "flac"; secret.sampleRate = 96000; secret.bits = 24; secret.channels = 2
+    let ctx = DiagnosticsPackage.Context(library: [secret], roots: [music], signal: "FLAC 24/96 → Test DAC (bit-perfect)", device: "Test DAC", devices: ["Test DAC · 44.1/96 kHz"],
+                                         system: ["Data folder: " + NSHomeDirectory() + "/Library/Application Support/Faemyr"])
+    let zip = root + "/diag.zip"
+    try DiagnosticsPackage.create(zip, ctx, data: data)
+    let entries = String(decoding: try Process.run("/usr/bin/unzip", ["-Z1", zip]), as: UTF8.self)
+    let all = String(decoding: try Process.run("/usr/bin/unzip", ["-p", zip]), as: UTF8.self)
+    check(["README.txt", "system.txt", "audio.txt", "library.txt", "settings/player-settings.json", "logs/faemyr.log"].allSatisfy { entries.contains("Faemyr-diagnostics/" + $0) }, "diagnostics: expected contents")
+    check(!entries.contains("scrobble-settings") && !entries.contains("favorites") && !entries.contains("library.db") && !entries.contains("backups"), "diagnostics: no accounts, favourites, database or backups")
+    check(!all.contains("Secret") && !all.contains(NSHomeDirectory()) && all.contains("bit-perfect") && all.contains("flac: 1") && all.contains("96 kHz: 1"), "diagnostics: redacted, signal path and format counts present")
 }
 if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--bio" {
     for lang in ["tr", "en"] {

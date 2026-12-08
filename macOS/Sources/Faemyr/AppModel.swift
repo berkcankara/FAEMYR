@@ -74,6 +74,11 @@ final class AppModel {
     @ObservationIgnored var scrobbleSession: ScrobbleSession?
     @ObservationIgnored var scrobbleConnected = false
     var scrobbleRevision = 0
+    // Maintenance (MaintenanceSettings.cs)
+    var update: UpdateInfo?
+    var updatePrefs = UpdatePreferences.load()
+    var maintenanceRevision = 0
+    @ObservationIgnored var maintenanceStarted = false
     var playlists: [LocalPlaylist] = []
     @ObservationIgnored var playlistStore: PlaylistStore?
 
@@ -203,9 +208,12 @@ final class AppModel {
         playbackPrefs = PlaybackPreferences.load(); audio.setCrossfade(seconds: playbackPrefs.crossfadeSeconds)
         audio.onEnded = { [weak self] in Task { @MainActor in await self?.advance(natural: true) } }
         audio.onAdvanced = { [weak self] t in Task { @MainActor in self?.gaplessAdvanced(t) } }
-        audio.onFailed = { [weak self] message in Task { @MainActor in self?.status = message; self?.signalRaw = message; self?.resumePrepared = self?.now != nil } }
+        audio.onFailed = { [weak self] message in
+            ErrorLog.note("Playback", message)
+            Task { @MainActor in self?.status = message; self?.signalRaw = message; self?.resumePrepared = self?.now != nil }
+        }
         do { playlistStore = try PlaylistStore(directory: Paths.data); playlists = playlistStore?.items ?? [] }
-        catch { status = tr("Çalma listeleri okunamadı. Mevcut dosya korundu: ") + error.localizedDescription }
+        catch { ErrorLog.write("Playlists", error); status = tr("Çalma listeleri okunamadı. Mevcut dosya korundu: ") + error.localizedDescription }
         devices = AudioDevices.outputs()
         AudioDevices.observe { [weak self] in Task { @MainActor in self?.devices = AudioDevices.outputs() } }
         libraryStats = tr("Arşivin hazırlanıyor…")
@@ -234,13 +242,15 @@ final class AppModel {
             if !overridden.isEmpty { s.saveMany(overridden) }
             let changed = AlbumGrouping.apply(library)
             if !changed.isEmpty { s.saveMany(changed); favorites.migrateAlbumEditions(library) }
-        } catch { status = tr("Arşiv açılamadı: ") + error.localizedDescription }
+        } catch { ErrorLog.write("Library", error); status = tr("Arşiv açılamadı: ") + error.localizedDescription }
+        ErrorLog.musicRoots = roots
         libraryReady = true
         restoreSession()
         refresh()
         startWatching()
         if !roots.isEmpty { Task { await scan(roots, quiet: true) } }
         startScrobbling()
+        startMaintenance()
         if playerPrefs.autoPlayOnStartup, let now { try? await play(now, start: resumeSeconds) }
     }
 
@@ -776,6 +786,7 @@ final class AppModel {
             updateNextTrack(); saveSession(); updateNowPlayingInfo(); notifyTrackChange(t)
         } catch {
             signalRaw = tr("Oynatma başlatılamadı"); status = error.localizedDescription
+            ErrorLog.write("Playback", error, context: t.path)
             alert(error.localizedDescription, title: "Faemyr — " + tr("oynatma"))
             throw error
         }
@@ -1048,12 +1059,12 @@ final class AppModel {
         guard p.runModal() == .OK else { return }
         let paths = p.urls.map(\.path)
         for path in paths { store?.addRoot(path) }
-        roots = store?.roots() ?? roots
+        roots = store?.roots() ?? roots; ErrorLog.musicRoots = roots
         startWatching()
         Task { await scan(paths) }
     }
     func removeRoot(_ path: String) {
-        store?.removeRoot(path); roots = store?.roots() ?? []
+        store?.removeRoot(path); roots = store?.roots() ?? []; ErrorLog.musicRoots = roots
         let prefix = path.hasSuffix("/") ? path : path + "/"
         let gone = library.filter { $0.audioPath.hasPrefix(prefix) }
         store?.deleteMany(gone.map(\.path))
@@ -1128,7 +1139,10 @@ final class AppModel {
             if Date().timeIntervalSince(lastRefresh) > 0.9 { refresh(); lastRefresh = Date() }
         }
         if !Task.isCancelled { reconcile(scanRoots, present: Set(files.map { $0.0.lowercased() }), added: fresh) }
-        if !errors.isEmpty { try? errors.joined(separator: "\n").write(toFile: Paths.file("scan-errors.txt"), atomically: true, encoding: .utf8) }
+        if !errors.isEmpty {
+            try? errors.joined(separator: "\n").write(toFile: Paths.file("scan-errors.txt"), atomically: true, encoding: .utf8)
+            ErrorLog.note("Scan", trf("{} dosya okunamadı", errors.count) + "\n" + errors.prefix(40).joined(separator: "\n"))
+        }
         status = Task.isCancelled ? trf("Tarama durduruldu · {} parça kaydedildi.", added) : trf("Tarama tamamlandı · {} yeni/güncel parça · {} uyarı", added, errors.count)
         if quiet && added == 0 && errors.isEmpty { status = "" }
     }

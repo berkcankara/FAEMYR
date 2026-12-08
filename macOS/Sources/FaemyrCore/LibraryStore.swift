@@ -118,3 +118,19 @@ public final class LibraryStore: @unchecked Sendable {
 func windowsLastComponent(_ path: String) -> String {
     path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
 }
+
+extension LibraryStore {
+    /// A consistent copy of a (possibly open) SQLite database through the online backup API (DataBackup.Snapshot).
+    public static func snapshot(_ database: String, to copy: String) throws {
+        var source: OpaquePointer?, target: OpaquePointer?
+        defer { sqlite3_close(source); sqlite3_close(target) }
+        guard sqlite3_open_v2(database, &source, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+              sqlite3_open_v2(copy, &target, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK else {
+            throw StoreError.sqlite(String(cString: sqlite3_errmsg(source ?? target)))
+        }
+        guard let backup = sqlite3_backup_init(target, "main", source, "main") else { throw StoreError.sqlite(String(cString: sqlite3_errmsg(target))) }
+        let step = sqlite3_backup_step(backup, -1)
+        sqlite3_backup_finish(backup)
+        guard step == SQLITE_DONE else { throw StoreError.sqlite(String(cString: sqlite3_errmsg(target))) }
+    }
+}

@@ -50,8 +50,7 @@ struct FaemyrApp: App {
                 Button(tr("Faemyr Hakkında")) {
                     NSApp.orderFrontStandardAboutPanel(options: [
                         .applicationVersion: AppBrand.version + " · " + tr("macOS önizleme"),
-                        .credits: NSAttributedString(string: tr("Faemyr'ın macOS sürümü hâlâ geliştirme aşamasında. Bazı özellikler eksik olabilir veya beklenmedik davranabilir."),
-                                                     attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+                        .credits: LicenceText.aboutCredits()
                     ])
                 }
             }
@@ -93,4 +92,8 @@ NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
     if e.keyCode == 53, let w = NSApp.keyWindow, w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
     return e
 }
-if !MainActor.assumeIsolated({ Snapshot.runIfRequested() }) { FaemyrApp.main() }
+if !MainActor.assumeIsolated({ Snapshot.runIfRequested() }) {
+    // A restore chosen in Settings → Bakım replaces data files before anything reads them.
+    DataBackup.applyPendingRestore()
+    FaemyrApp.main()
+}

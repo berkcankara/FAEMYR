@@ -49,7 +49,7 @@ import FaemyrCore
 struct SettingsView: View {
     @Environment(AppModel.self) var model
     let close: (Bool) -> Void
-    let sections = [("colors", "Renkler"), ("layout", "Düzen"), ("typography", "Yazı ve kartlar"), ("player", "Oynatıcı"), ("desktop", "Masaüstü oynatıcı"), ("artistPhotos", "Sanatçı görselleri"), ("panel", "Sağ panel"), ("lyrics", "Şarkı sözleri"), ("audio", "Ses"), ("equalizer", "Ekolayzır"), ("library", "Müzik arşivi"), ("accounts", "Hesaplar")]
+    let sections = [("colors", "Renkler"), ("layout", "Düzen"), ("typography", "Yazı ve kartlar"), ("player", "Oynatıcı"), ("desktop", "Masaüstü oynatıcı"), ("artistPhotos", "Sanatçı görselleri"), ("panel", "Sağ panel"), ("lyrics", "Şarkı sözleri"), ("audio", "Ses"), ("equalizer", "Ekolayzır"), ("library", "Müzik arşivi"), ("accounts", "Hesaplar"), ("maintenance", "Bakım")]
     var body: some View {
         @Bindable var model = model
         let theme = model.theme
@@ -80,6 +80,7 @@ struct SettingsView: View {
                         case "equalizer": EqualizerSettings()
                         case "library": LibrarySettings()
                         case "accounts": ScrobbleSettingsView()
+                        case "maintenance": MaintenanceSettings()
                         default: ColorSettings()
                         }
                     }

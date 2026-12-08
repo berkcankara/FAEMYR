@@ -553,6 +553,19 @@ do {
     check(QualityTier.of(t("flac", 24, 192000)) == .gold && QualityTier.of(t("flac", 32, 384000)) == .gold, "gold from 24-bit / 192 kHz")
     let dsd = Track(); dsd.path = "/a.dsf"; dsd.codec = "dsd_lsbf"; check(QualityTier.of(dsd) == .gold, "DSD is gold")
     check(QualityTier.of(t("mp3", 16, 44100)) == .none && QualityTier.of(t("flac", 0, 0)) == .none, "lossy and unknown keep the plain rim")
+    do {
+        // Increase Contrast: secondary text and lines move toward the text colour; surfaces become solid.
+        func lum(_ c: RGBA) -> Double { func ch(_ v: UInt8) -> Double { let x = Double(v) / 255; return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }; return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b) }
+        func ratio(_ a: RGBA, _ b: RGBA) -> Double { let x = lum(a), y = lum(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05) }
+        var ok = true, notes: [String] = []
+        for id in ["dark", "light", "warm", "oled"] {
+            let p = Themes.resolve(theme: id, appearance: AppearancePreferences()), q = Themes.increasedContrast(p)
+            let before = ratio(p["Muted"], p["Canvas"]), after = ratio(q["Muted"], q["Canvas"])
+            ok = ok && after > before && after >= 4.5 && q["Accent"] == p["Accent"] && q["Canvas"] == p["Canvas"] && ["GlassSurface", "HeaderSurface", "AlternateSurface"].allSatisfy { q.colors[$0] == nil || q[$0].a == 255 }
+            notes.append(id + String(format: " %.1f→%.1f", before, after))
+        }
+        check(ok, "Increase Contrast: secondary text reaches at least 4.5:1 on the canvas in every theme, surfaces solid, accent kept (" + notes.joined(separator: ", ") + ")")
+    }
     check(QualityTier.of([t("flac", 24, 192000), t("flac", 16, 44100)]) == .bronze, "mixed album shows the lowest tier")
 }
 // Equalizer (EqualizerTests.cs essentials)
@@ -988,6 +1001,26 @@ do {
         var changed: [Int] = []; v.sceneChanged = { changed.append($0) }
         let first = v.sceneIndex; v.selectNext(); v.selectPrevious(); v.select(first + 8)
         check(changed == [(first + 1) % 8, first] && v.sceneIndex == first, "visualizer: next/previous wrap around and report the scene")
+    }
+    // Reduce Motion: no automatic scene changes, and a requested change cuts instead of crossfading.
+    do {
+        // Control: the same 60 s with Reduce Motion off does change scenes by itself.
+        let c = VisualizerWorker(screenWidth: 640, screenHeight: 360, scene: 2, seed: 4)
+        var auto = Set<Int>(); c.sceneChanged = { auto.insert($0) }
+        c.start()
+        for f in 0..<600 { c.submit(sigL + (f % 600) * perFrame, sigR + (f % 600) * perFrame, count: 1920, channels: 2, rate: rate, dt: 1.0 / 10); _ = c.waitIdle(milliseconds: 3000) }
+        c.stop()
+        check(!auto.isEmpty, "visualizer control: with Reduce Motion off, scenes advance by themselves (\(auto.sorted()))")
+        let w = VisualizerWorker(screenWidth: 640, screenHeight: 360, scene: 2, seed: 4)
+        w.reduceMotion = true
+        var seen = Set<Int>(); w.sceneChanged = { seen.insert($0) }
+        w.start()
+        for f in 0..<600 { w.submit(sigL + (f % 600) * perFrame, sigR + (f % 600) * perFrame, count: 1920, channels: 2, rate: rate, dt: 1.0 / 10); _ = w.waitIdle(milliseconds: 3000) }
+        let held = w.sceneIndex == 2 && seen.isEmpty
+        w.next(); w.submit(sigL, sigR, count: 1920, channels: 2, rate: rate, dt: 1.0 / 60); _ = w.waitIdle(milliseconds: 3000)
+        w.stop()
+        let v = FeedbackVisualizer(width: 320, height: 180, seed: 1); v.autoAdvance = false; v.instantScenes = true; v.selectNext()
+        check(held && w.sceneIndex == 3 && !v.blending, "visualizer, Reduce Motion: no automatic scene change in \(600 / 10) s of music, ← → still change it, and the change cuts (no crossfade)")
         var beats = 0; let beat = VisualizerBeat()
         for f in 0..<600 { let a = FullscreenAura.bands(sigL + f * perFrame, sigR + f * perFrame, count: 1920, channels: 2, sampleRate: rate); if beat.step(a.bass, (a.bass + a.mid + a.treble) / 3, 1.0 / 60) { beats += 1 } }
         check((16...22).contains(beats), "visualizer: kicks at 120 bpm give one beat each (\(beats) in 10 s)")

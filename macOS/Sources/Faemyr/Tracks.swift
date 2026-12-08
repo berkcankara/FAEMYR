@@ -86,10 +86,16 @@ struct TrackTable: View {
 /// Track list "glass": the blurred backdrop seen through a translucent surface.
 struct GlassBackdrop: View {
     @Environment(\.theme) var theme
+    @Environment(\.accessibilityReduceTransparency) var reduceTransparency
     var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial).opacity(theme.palette.colors["GlassSurface"].map { Double($0.a) / 255 > 0.98 ? 0 : 1 } ?? 1)
-            theme.c("GlassSurface")
+        // Reduce Transparency: a solid surface instead of the blurred glass.
+        if reduceTransparency {
+            Color(RGBA(theme.palette["GlassSurface"].r, theme.palette["GlassSurface"].g, theme.palette["GlassSurface"].b))
+        } else {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial).opacity(theme.palette.colors["GlassSurface"].map { Double($0.a) / 255 > 0.98 ? 0 : 1 } ?? 1)
+                theme.c("GlassSurface")
+            }
         }
     }
 }
@@ -137,7 +143,7 @@ struct TrackRow: View {
         HStack(spacing: 0) {
             if cols.favorite {
                 Button { model.toggleTrackFavorite(track) } label: { Icon(name: track.isFavorite ? "heart-filled" : "heart", size: 18, color: track.isFavorite ? theme.accent : theme.muted).frame(width: 28, height: 28) }
-                    .buttonStyle(.plain).frame(width: 36).help(tr(track.isFavorite ? "Favorilerden çıkar" : "Favorilere ekle"))
+                    .buttonStyle(.plain).frame(width: 36).help(tr(track.isFavorite ? "Favorilerden çıkar" : "Favorilere ekle")).accessibilityLabel(tr(track.isFavorite ? "Favorilerden çıkar" : "Favorilere ekle"))
             }
             if cols.number {
                 ZStack(alignment: .leading) {
@@ -145,7 +151,7 @@ struct TrackRow: View {
                         Button {
                             Task { if isCurrent { await model.togglePlayback() } else { await model.startFromView(track) } }
                         } label: { Icon(name: animating ? "pause" : "play", size: 18, color: isCurrent ? theme.playing : theme.ink) }
-                            .buttonStyle(TransportStyle(size: 28)).help(tr(animating ? "Duraklat" : "Parçayı oynat"))
+                            .buttonStyle(TransportStyle(size: 28)).help(tr(animating ? "Duraklat" : "Parçayı oynat")).accessibilityLabel(tr(animating ? "Duraklat" : "Parçayı oynat"))
                     } else if isCurrent {
                         PlayingIndicator(running: animating, color: theme.playing).frame(width: 16, height: 18).padding(.leading, 8)
                     } else {
@@ -182,9 +188,12 @@ struct TrackRow: View {
 }
 
 struct PlayingIndicator: View {
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     let running: Bool
     let color: Color
     var body: some View {
+        // Reduce Motion: the bars stand still (the colour still marks the playing row).
+        let running = running && !reduceMotion
         TimelineView(.animation(minimumInterval: 1 / 30, paused: !running)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             HStack(alignment: .bottom, spacing: 2) {
@@ -427,6 +436,7 @@ struct HeroIconButton: View {
             Icon(name: icon, size: 19, color: theme.ink).frame(width: height, height: height)
                 .background(Circle().fill(theme.ink.opacity(hover ? 46.0 / 255 : 26.0 / 255)))
                 .overlay(Circle().strokeBorder(theme.ink.opacity(36.0 / 255), lineWidth: 1))
+                .modifier(FocusRing(radius: height / 2))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }.help(help).accessibilityLabel(help)

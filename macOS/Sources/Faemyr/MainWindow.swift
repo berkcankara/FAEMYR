@@ -5,6 +5,8 @@ import FaemyrCore
 
 struct MainWindowView: View {
     @Environment(AppModel.self) var model
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @FocusState private var pane: Pane?
     func hidden(_ k: String) -> Bool { (ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_HIDE"] ?? "").contains(k) }
     var body: some View {
         let theme = model.theme
@@ -12,13 +14,13 @@ struct MainWindowView: View {
             VStack(spacing: 0) {
                 TitleBar().frame(height: 44)
                 HStack(spacing: 0) {
-                    if !hidden("sidebar") { Sidebar().frame(width: theme.ui.sidebarWidth) }
-                    if !hidden("main") { MainContent().frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity) } else { Spacer() }
-                    if model.ui.showRightPanel && !hidden("detail") { DetailPanel().frame(width: model.panel.width).transition(.move(edge: .trailing)) }
+                    if !hidden("sidebar") { Sidebar().frame(width: theme.ui.sidebarWidth).pane(.sidebar, $pane, label: tr("Kenar çubuğu"), theme: theme) }
+                    if !hidden("main") { MainContent().frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity).pane(.main, $pane, label: tr("İçerik"), theme: theme) } else { Spacer() }
+                    if model.ui.showRightPanel && !hidden("detail") { DetailPanel().frame(width: model.panel.width).pane(.detail, $pane, label: tr("Sağ panel"), theme: theme).transition(reduceMotion ? .opacity : .move(edge: .trailing)) }
                 }
                 .frame(minHeight: 0, maxHeight: .infinity)
                 .clipped()
-                if !hidden("player") { PlayerBar() }
+                if !hidden("player") { PlayerBar().pane(.player, $pane, label: tr("Oynatıcı"), theme: theme) }
             }
             if model.searchPanelOpen && !model.fullscreen {
                 SearchPanel()
@@ -27,6 +29,14 @@ struct MainWindowView: View {
                     .transition(.opacity)
             }
             if model.fullscreen { FullscreenPlayer().transition(.opacity) }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in model.applyAppearance() }
+        .onReceive(NotificationCenter.default.publisher(for: .faemyrCyclePane)) { n in
+            guard !model.fullscreen else { return }
+            let order = Pane.allCases.filter { $0 != .detail || model.ui.showRightPanel }
+            let back = (n.userInfo?["back"] as? Bool) ?? false
+            let i = pane.flatMap { order.firstIndex(of: $0) } ?? (back ? 0 : order.count - 1)
+            pane = order[(i + (back ? order.count - 1 : 1)) % order.count]
         }
         .animation(.easeOut(duration: 0.15), value: model.searchPanelOpen)
         .background { ZStack { theme.c("WorkspaceSurface"); PageBackdrop() }.ignoresSafeArea() }
@@ -77,7 +87,7 @@ struct TitleBar: View {
             HStack(spacing: 0) {
                 Color.clear.frame(width: 76) // traffic lights
                 Button { model.navigateBack() } label: { Icon(name: "back", size: 21, color: theme.c("CaptionInk")) }
-                    .buttonStyle(CaptionButtonStyle()).disabled(model.navigationHistory.isEmpty).help(tr("Geri") + " · ⌘[")
+                    .buttonStyle(CaptionButtonStyle()).disabled(model.navigationHistory.isEmpty).help(tr("Geri") + " · ⌘[").accessibilityLabel(tr("Geri") + " · ⌘[")
                 ZStack(alignment: .topTrailing) {
                     HStack(spacing: 0) {
                         Icon(name: "search", size: 18, color: theme.muted).padding(.leading, 10).padding(.trailing, 12)
@@ -198,7 +208,46 @@ struct PreviewNotice: View {
     }
 }
 
-extension Notification.Name { static let faemyrFocusSearch = Notification.Name("faemyr.focusSearch") }
+extension Notification.Name {
+    static let faemyrFocusSearch = Notification.Name("faemyr.focusSearch")
+    static let faemyrCyclePane = Notification.Name("faemyr.cyclePane")
+}
+
+/// Keyboard focus helpers for the Mac keys (main.swift).
+@MainActor enum KeyFocus {
+    static var playPause: (() -> Void)?
+    /// A text field or text view is being edited, or keyboard navigation is on (then Space presses the
+    /// focused control, as everywhere on the Mac, and play/pause stays on the menu and the media keys).
+    nonisolated static func typing(in window: NSWindow?) -> Bool {
+        MainActor.assumeIsolated {
+            if NSApp.isFullKeyboardAccessEnabled { return true }
+            guard let r = (window ?? NSApp.keyWindow)?.firstResponder else { return false }
+            if let t = r as? NSTextView { return t.isEditable || t.isFieldEditor }
+            return r is NSTextField
+        }
+    }
+}
+
+/// The window's panes, in ⌃F6 order (the Mac counterpart of F6 on Windows).
+enum Pane: Int, CaseIterable, Hashable { case sidebar, main, detail, player }
+
+extension View {
+    /// One pane: a focus section for Tab and arrow keys, a stop for ⌃F6 (with keyboard navigation on), and
+    /// a visible ring while the pane itself holds focus.
+    func pane(_ p: Pane, _ focus: FocusState<Pane?>.Binding, label: String, theme: Theme) -> some View {
+        self.focusSection()
+            .focusable(interactions: .activate)
+            .focused(focus, equals: p)
+            .focusEffectDisabled()
+            .overlay {
+                if focus.wrappedValue == p {
+                    RoundedRectangle(cornerRadius: theme.panelRadius + 2, style: .continuous)
+                        .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3).padding(2).allowsHitTesting(false)
+                }
+            }
+            .accessibilityElement(children: .contain).accessibilityLabel(label)
+    }
+}
 
 // MARK: - Sidebar
 

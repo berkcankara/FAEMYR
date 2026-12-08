@@ -130,6 +130,11 @@ public final class VisualizerWorker: @unchecked Sendable {
 
     func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
     public var sceneIndex: Int { locked { renderer.sceneIndex } }
+    /// Reduce Motion: scenes change only when asked (click, ← →) and cut instead of crossfading.
+    public var reduceMotion: Bool {
+        get { locked { renderer.instantScenes } }
+        set { locked { renderer.autoAdvance = !newValue; renderer.instantScenes = newValue } }
+    }
     public var width: Int { locked { renderer.width } }
     public var height: Int { locked { renderer.height } }
     public var averageMs: Double { locked { averageMsValue } }

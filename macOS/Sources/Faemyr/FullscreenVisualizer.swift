@@ -60,11 +60,14 @@ final class VisualizerHostView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        observers.forEach(NotificationCenter.default.removeObserver); observers = []
+        for o in observers { NotificationCenter.default.removeObserver(o); NSWorkspace.shared.notificationCenter.removeObserver(o) }; observers = []
         guard let window, snapshotImage == nil else { stop(); return }
         for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didChangeScreenNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.updateRunning() } })
         }
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.worker?.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+        })
         start()
     }
     override func viewDidHide() { super.viewDidHide(); updateRunning() }
@@ -76,6 +79,7 @@ final class VisualizerHostView: NSView {
         let scale = screen?.backingScaleFactor ?? 2, size = screen?.frame.size ?? CGSize(width: 1440, height: 900)
         let w = VisualizerWorker(screenWidth: size.width * scale, screenHeight: size.height * scale, scene: Self.lastScene)
         w.startStride = Self.lastStride
+        w.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         w.sceneChanged = { [weak self] i in DispatchQueue.main.async { self?.onScene?(i) } }
         let maximum = w.maximumSize
         surfaces = (0..<2).compactMap { _ in

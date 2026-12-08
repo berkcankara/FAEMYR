@@ -198,12 +198,30 @@ struct FButtonStyle: ButtonStyle {
                 .padding(padding)
                 .background(RoundedRectangle(cornerRadius: radius ?? theme.buttonRadius, style: .continuous).fill(background ?? theme.control))
                 .opacity(!enabled ? 0.4 : (configuration.isPressed ? 0.7 : (hovered ? 0.8 : 1)))
+                .modifier(FocusRing(radius: radius ?? theme.buttonRadius))
                 .contentShape(Rectangle())
         }
     }
 }
 
 /// TransportButton: transparent circle, HoverSurface on hover.
+/// A visible keyboard focus ring in the system focus colour, drawn by the app's own button styles so it shows
+/// on every custom-drawn control (keyboard navigation on); thicker with Increase Contrast.
+struct FocusRing: ViewModifier {
+    @Environment(\.isFocused) var focused
+    @Environment(\.colorSchemeContrast) var contrast
+    var radius: CGFloat
+    func body(content: Content) -> some View {
+        content.overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: radius + 3, style: .continuous)
+                    .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: contrast == .increased ? 3.5 : 2.5)
+                    .padding(-3).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 struct TransportStyle: ButtonStyle {
     @Environment(\.theme) var theme
     @Environment(\.isEnabled) var enabled
@@ -216,6 +234,7 @@ struct TransportStyle: ButtonStyle {
                 .frame(width: size > 0 ? size : nil, height: size > 0 ? size : nil)
                 .background(RoundedRectangle(cornerRadius: radius ?? size / 2, style: .continuous).fill(fill ?? (hovered ? theme.hover : Color.clear)))
                 .opacity(!enabled ? 0.35 : configuration.isPressed ? 0.6 : (fill != nil && hovered ? 0.86 : 1))
+                .modifier(FocusRing(radius: radius ?? size / 2))
                 .contentShape(Rectangle())
         }
     }

@@ -248,12 +248,12 @@ struct TransportBox: View {
             HStack(spacing: 0) {
                 if p.showShuffle {
                     Button { model.toggleShuffle() } label: { ToggleGlyph(icon: "shuffle", active: model.shuffle) }
-                        .buttonStyle(TransportStyle(size: 36)).padding(.horizontal, 2).help(tr("Karışık çalma: ") + tr(model.shuffle ? "açık" : "kapalı"))
+                        .buttonStyle(TransportStyle(size: 36)).padding(.horizontal, 2).help(tr("Karışık çalma: ") + tr(model.shuffle ? "açık" : "kapalı")).accessibilityLabel(tr("Karışık çalma: ") + tr(model.shuffle ? "açık" : "kapalı"))
                 }
-                Button { Task { await model.previous() } } label: { Icon(name: "previous", size: 22, color: theme.ink) }.buttonStyle(TransportStyle(size: 36)).padding(.horizontal, 2).help(tr("Önceki"))
+                Button { Task { await model.previous() } } label: { Icon(name: "previous", size: 22, color: theme.ink) }.buttonStyle(TransportStyle(size: 36)).padding(.horizontal, 2).help(tr("Önceki")).accessibilityLabel(tr("Önceki"))
                 Button { Task { await model.togglePlayback() } } label: { Icon(name: model.isPlaying ? "pause" : "play", size: 25, color: theme.onAccent) }
-                    .buttonStyle(TransportStyle(size: p.playSize, radius: p.playSize / 2 * p.playRoundness / 100, fill: theme.accent)).padding(.horizontal, 8).help(tr("Oynat / duraklat"))
-                Button { Task { await model.advance(natural: false) } } label: { Icon(name: "next", size: 22, color: theme.ink) }.buttonStyle(TransportStyle(size: 36)).padding(.horizontal, 2).help(tr("Sonraki"))
+                    .buttonStyle(TransportStyle(size: p.playSize, radius: p.playSize / 2 * p.playRoundness / 100, fill: theme.accent)).padding(.horizontal, 8).help(tr("Oynat / duraklat")).accessibilityLabel(tr("Oynat / duraklat"))
+                Button { Task { await model.advance(natural: false) } } label: { Icon(name: "next", size: 22, color: theme.ink) }.buttonStyle(TransportStyle(size: 36)).padding(.horizontal, 2).help(tr("Sonraki")).accessibilityLabel(tr("Sonraki"))
                 if p.showRepeat {
                     Button { model.cycleRepeat() } label: {
                         ZStack {
@@ -265,6 +265,7 @@ struct TransportBox: View {
                     }
                     .buttonStyle(TransportStyle(size: 36)).padding(.horizontal, 2)
                     .help("Tekrar: " + tr(model.repeatMode == .off ? "kapalı" : model.repeatMode == .all ? "tüm kuyruk" : "tek parça"))
+                    .accessibilityLabel(tr("Tekrar: ") + tr(model.repeatMode == .off ? "kapalı" : model.repeatMode == .all ? "tüm kuyruk" : "tek parça"))
                 }
             }
             .fixedSize()
@@ -302,7 +303,7 @@ struct VolumeRow: View {
         let v = model.playerPrefs.muted ? 0 : model.playerPrefs.volume
         HStack(spacing: 0) {
             Button { model.toggleMute() } label: { Icon(name: model.playerPrefs.muted || v == 0 ? "muted" : "volume", size: 18, color: theme.ink) }
-                .buttonStyle(TransportStyle(size: 24)).frame(width: 26).help(tr("Sessize al"))
+                .buttonStyle(TransportStyle(size: 24)).frame(width: 26).help(tr("Sessize al")).accessibilityLabel(tr("Sessize al"))
             SeekBar(value: v * 100, maximum: 100, onChange: { model.setVolume($0 / 100) }, onCommit: { model.setVolume($0 / 100); model.playerPrefs.save() })
                 .help(tr("Ses seviyesi"))
             Text("\(Int((v * 100).rounded()))%").font(theme.font(10)).foregroundStyle(theme.muted).frame(width: 36, alignment: .trailing)
@@ -342,9 +343,9 @@ struct ScopeFrame: View {
                 VStack(spacing: 4) {
                     Spacer(minLength: 0)
                     Button { withAnimation { model.fullscreen.toggle() } } label: { Icon(name: model.fullscreen ? "fullscreen-exit" : "fullscreen", size: 18, color: theme.ink) }
-                        .buttonStyle(TransportStyle(size: 28)).help(model.fullscreen ? tr("Tam ekrandan çık (Esc / F11)") : tr("Tam ekran oynatıcı (F11)"))
+                        .buttonStyle(TransportStyle(size: 28)).help(model.fullscreen ? tr("Tam ekrandan çık (Esc / F11)") : tr("Tam ekran oynatıcı (F11)")).accessibilityLabel(model.fullscreen ? tr("Tam ekrandan çık (Esc / F11)") : tr("Tam ekran oynatıcı (F11)"))
                     Button { MiniPlayerController.shared.toggle(model) } label: { Icon(name: "miniplayer", size: 18, color: theme.ink) }
-                        .buttonStyle(TransportStyle(size: 28)).help(tr("Mini oynatıcı · Ctrl+Shift+M"))
+                        .buttonStyle(TransportStyle(size: 28)).help(tr("Mini oynatıcı · Ctrl+Shift+M")).accessibilityLabel(tr("Mini oynatıcı · Ctrl+Shift+M"))
                 }
                 .frame(minWidth: 36).padding(.bottom, 4)
             }
@@ -422,7 +423,7 @@ struct SleepButton: View {
             entries.append((tr("Kuyruk bitince"), on(.endOfQueue), { model.setSleepTimer(.endOfQueue) }))
             anchor.popUp(entries, height: size + 8)
         } label: {
-            Icon(name: "sleep", size: size, color: model.sleepActive ? theme.accent : theme.ink).frame(width: size + 8, height: size + 8).contentShape(Rectangle())
+            Icon(name: "sleep", size: size, color: model.sleepActive ? theme.accent : theme.ink).frame(width: size + 8, height: size + 8).modifier(FocusRing(radius: (size + 8) / 2)).contentShape(Rectangle())
         }
         .buttonStyle(.plain).background(AnchorView(anchor: anchor))
         .help(tip).accessibilityLabel(tip)

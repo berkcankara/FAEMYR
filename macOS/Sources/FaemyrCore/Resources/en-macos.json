@@ -175,5 +175,9 @@
   "Şarkı sözü yanıtı çok büyük.": "The lyrics response is too large.",
   "“": "Delete the playlist “",
   "“{0}” için ayar bulunamadı.": "No setting found for “{0}”.",
-  "” çalma listesi silinsin mi? Müzik dosyaların korunur.": "”? Your music files are kept."
+  "” çalma listesi silinsin mi? Müzik dosyaların korunur.": "”? Your music files are kept.",
+  "Boşluk": "Space",
+  "Kenar çubuğu": "Sidebar",
+  "Sesi kapat": "Mute",
+  "İçerik": "Content"
 }

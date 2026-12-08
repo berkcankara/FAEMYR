@@ -121,6 +121,8 @@ public final class FeedbackVisualizer {
     /// Scenes change on their own after this long, at the next beat or at most 9 s later.
     public var sceneSeconds = 24.0
     public var autoAdvance = true
+    /// Reduce Motion: scene changes cut instead of crossfading over 2.6 s.
+    public var instantScenes = false
     /// Raised on the rendering thread when the scene changes.
     public var sceneChanged: ((Int) -> Void)?
     /// Threads for one frame; 1 costs the least CPU in total.
@@ -166,7 +168,7 @@ public final class FeedbackVisualizer {
         let next = FeedbackVisualizer(width: w2, height: h2, seed: 1)
         next.parallelism = parallelism; next.random = random; next.beat = beat; next.time = time; next.sceneTime = sceneTime; next.blend = blend
         next.bass = bass; next.mid = mid; next.treble = treble; next.hueOffset = hueOffset; next.sceneIndex = sceneIndex; next.previousScene = previousScene
-        next.sceneSeconds = sceneSeconds; next.autoAdvance = autoAdvance; next.sceneChanged = sceneChanged
+        next.sceneSeconds = sceneSeconds; next.autoAdvance = autoAdvance; next.instantScenes = instantScenes; next.sceneChanged = sceneChanged
         for y in 0..<next.height {
             for x in 0..<next.width {
                 let u = (Float(x) + 0.5) * Float(width) / Float(next.width) - 0.5, v = (Float(y) + 0.5) * Float(height) / Float(next.height) - 0.5
@@ -187,7 +189,7 @@ public final class FeedbackVisualizer {
     public func select(_ index: Int) {
         let n = VisualizerScene.all.count, i = ((index % n) + n) % n
         guard i != sceneIndex else { return }
-        previousScene = sceneIndex; sceneIndex = i; blend = 0; sceneTime = 0; sceneChanged?(i)
+        previousScene = sceneIndex; sceneIndex = i; blend = instantScenes ? 1 : 0; sceneTime = 0; sceneChanged?(i)
     }
 
     /// One frame. `left`/`right` hold the latest `count` samples (right may equal left for mono).

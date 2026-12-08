@@ -149,7 +149,7 @@ final class AppModel {
 
     init() {
         L.load()
-        palette = Themes.resolve(theme: Themes.loadThemeId(), appearance: AppearancePreferences.load())
+        palette = Self.systemAdjusted(Themes.resolve(theme: Themes.loadThemeId(), appearance: AppearancePreferences.load()))
         visualizerMode = ui.visualizerMode.flatMap(VisualizerMode.init(rawValue:)) ?? VisualizerPreferences.load().mode
         if let w = ui.rightPanelWidth { panel.width = w }
         waveformQueue = WaveformQueue { [weak self] t, data, error in
@@ -177,7 +177,11 @@ final class AppModel {
     // MARK: Appearance
 
     func applyAppearance() {
-        palette = Themes.resolve(theme: themeId, appearance: appearance)
+        palette = Self.systemAdjusted(Themes.resolve(theme: themeId, appearance: appearance))
+    }
+    /// The palette with the system's Increase Contrast applied (re-applied when the display options change).
+    static func systemAdjusted(_ p: Palette) -> Palette {
+        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? Themes.increasedContrast(p) : p
     }
     func saveInterface() { ui.save() }
 

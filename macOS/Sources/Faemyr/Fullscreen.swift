@@ -6,6 +6,7 @@ import FaemyrCore
 /// synchronized lyrics on the right, auto-hiding player controls below.
 struct FullscreenPlayer: View {
     @Environment(AppModel.self) var model
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.theme) var theme
     @Local private var controlsVisible = true
     @Local private var lastMove = Date()
@@ -60,17 +61,17 @@ struct FullscreenPlayer: View {
                         HStack(spacing: 0) {
                         Button { toggleVisualizer() } label: { Icon(name: "visualizer", size: 24, color: vizOn ? theme.accent : theme.muted) }
                             .buttonStyle(TransportStyle(size: 44)).padding(.trailing, 12)
-                            .help(vizOn ? tr("Kapak ve şarkı sözlerine dön") : tr("Görselleştiriciyi göster") + " · " + tr("Sahne: tıkla veya ← →"))
+                            .help(vizOn ? tr("Kapak ve şarkı sözlerine dön") : tr("Görselleştiriciyi göster") + " · " + tr("Sahne: tıkla veya ← →")).accessibilityLabel(vizOn ? tr("Kapak ve şarkı sözlerine dön") : tr("Görselleştiriciyi göster") + " · " + tr("Sahne: tıkla veya ← →"))
                             .accessibilityLabel(vizOn ? tr("Kapak ve şarkı sözlerine dön") : tr("Görselleştiriciyi göster"))
                         Button { toggleGlass() } label: { Icon(name: "glass", size: 24, color: glass ? theme.accent : theme.muted) }
                             .buttonStyle(TransportStyle(size: 44)).padding(.trailing, 12)
-                            .help(glass ? tr("Klasik tam ekran görünümüne geç") : tr("Cam görünümüne geç"))
+                            .help(glass ? tr("Klasik tam ekran görünümüne geç") : tr("Cam görünümüne geç")).accessibilityLabel(glass ? tr("Klasik tam ekran görünümüne geç") : tr("Cam görünümüne geç"))
                             .accessibilityLabel(glass ? tr("Klasik tam ekran görünümüne geç") : tr("Cam görünümüne geç")).accessibilityValue(glass ? tr("Cam") : tr("Klasik"))
                         Button { toggleLyrics() } label: { Icon(name: "lyrics", size: 24, color: (vizOn ? vizLyrics : showLyrics) ? theme.accent : theme.muted) }
                             .buttonStyle(TransportStyle(size: 44))
-                            .help(vizOn ? (model.ui.fullscreenVisualizerLyrics ? tr("Yandaki şarkı sözlerini gizle") : tr("Şarkı sözlerini görselleştiricinin yanında göster")) : tr("Şarkı sözlerini göster / gizle"))
+                            .help(vizOn ? (model.ui.fullscreenVisualizerLyrics ? tr("Yandaki şarkı sözlerini gizle") : tr("Şarkı sözlerini görselleştiricinin yanında göster")) : tr("Şarkı sözlerini göster / gizle")).accessibilityLabel(vizOn ? (model.ui.fullscreenVisualizerLyrics ? tr("Yandaki şarkı sözlerini gizle") : tr("Şarkı sözlerini görselleştiricinin yanında göster")) : tr("Şarkı sözlerini göster / gizle"))
                         Button { model.fullscreen = false } label: { Icon(name: "fullscreen-exit", size: 24, color: theme.ink) }
-                            .buttonStyle(TransportStyle(size: 44)).padding(.leading, 12).help(tr("Tam ekrandan çık (Esc / F11)"))
+                            .buttonStyle(TransportStyle(size: 44)).padding(.leading, 12).help(tr("Tam ekrandan çık (Esc / F11)")).accessibilityLabel(tr("Tam ekrandan çık (Esc / F11)"))
                         }
                         // Over the visualizer the buttons sit on glass so they stay visible on any scene.
                         .padding(vizOn ? 5 : 0)
@@ -129,7 +130,7 @@ struct FullscreenPlayer: View {
                                 Color.clear.onAppear { lyricsFrame = f }.onChange(of: f) { lyricsFrame = f }
                             })
                             .opacity(textOpacity)
-                            .transition(.opacity.combined(with: .offset(x: 40)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 40)))
                         }
                     }
                     .padding(EdgeInsets(top: 8, leading: 36, bottom: 24, trailing: 36))
@@ -423,15 +424,15 @@ struct MiniPlayerView: View {
                     .padding(.top, expanded ? 0 : 12)
                     Spacer(minLength: 8)
                     HStack(spacing: 4) {
-                        Button { model.toggleShuffle() } label: { ToggleGlyph(icon: "shuffle", active: model.shuffle).scaleEffect(0.75) }.buttonStyle(TransportStyle(size: 28))
-                        Button { Task { await model.previous() } } label: { Icon(name: "previous", size: 14, color: theme.ink) }.buttonStyle(TransportStyle(size: 28))
-                        Button { Task { await model.togglePlayback() } } label: { Icon(name: model.isPlaying ? "pause" : "play", size: 21, color: theme.onAccent) }
+                        Button { model.toggleShuffle() } label: { ToggleGlyph(icon: "shuffle", active: model.shuffle).scaleEffect(0.75) }.buttonStyle(TransportStyle(size: 28)).help(tr("Karışık çalma")).accessibilityLabel(tr("Karışık çalma"))
+                        Button { Task { await model.previous() } } label: { Icon(name: "previous", size: 14, color: theme.ink) }.buttonStyle(TransportStyle(size: 28)).help(tr("Önceki parça")).accessibilityLabel(tr("Önceki parça"))
+                        Button { Task { await model.togglePlayback() } } label: { Icon(name: model.isPlaying ? "pause" : "play", size: 21, color: theme.onAccent) }.help((model.isPlaying ? tr("Duraklat") : tr("Oynat"))).accessibilityLabel((model.isPlaying ? tr("Duraklat") : tr("Oynat")))
                             .buttonStyle(TransportStyle(size: 42, fill: theme.accent)).padding(.horizontal, 5)
-                        Button { Task { await model.advance(natural: false) } } label: { Icon(name: "next", size: 14, color: theme.ink) }.buttonStyle(TransportStyle(size: 28))
-                        Button { model.cycleRepeat() } label: { ToggleGlyph(icon: "repeat", active: model.repeatMode != .off).scaleEffect(0.75) }.buttonStyle(TransportStyle(size: 28))
+                        Button { Task { await model.advance(natural: false) } } label: { Icon(name: "next", size: 14, color: theme.ink) }.buttonStyle(TransportStyle(size: 28)).help(tr("Sonraki parça")).accessibilityLabel(tr("Sonraki parça"))
+                        Button { model.cycleRepeat() } label: { ToggleGlyph(icon: "repeat", active: model.repeatMode != .off).scaleEffect(0.75) }.buttonStyle(TransportStyle(size: 28)).help(tr("Tekrar")).accessibilityLabel(tr("Tekrar"))
                         Spacer(minLength: 8)
                         if geo.size.width >= 350 {
-                            Button { model.toggleMute() } label: { Icon(name: model.playerPrefs.muted ? "muted" : "volume", size: 16, color: theme.muted) }.buttonStyle(TransportStyle(size: 28))
+                            Button { model.toggleMute() } label: { Icon(name: model.playerPrefs.muted ? "muted" : "volume", size: 16, color: theme.muted) }.buttonStyle(TransportStyle(size: 28)).help((model.playerPrefs.muted ? tr("Sesi aç") : tr("Sesi kapat"))).accessibilityLabel((model.playerPrefs.muted ? tr("Sesi aç") : tr("Sesi kapat")))
                             SeekBar(value: model.playerPrefs.muted ? 0 : model.playerPrefs.volume * 100, maximum: 100, onChange: { model.setVolume($0 / 100) }, onCommit: { model.setVolume($0 / 100); model.playerPrefs.save() }).frame(width: 78)
                         }
                     }
@@ -443,13 +444,13 @@ struct MiniPlayerView: View {
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 4) {
                     Button { pinned.toggle(); MiniPlayerController.shared.window?.level = pinned ? .floating : .normal } label: { Icon(name: "pin", size: 14, color: pinned ? theme.accent : theme.ink) }
-                        .buttonStyle(TransportStyle(size: 30)).help(tr("Her zaman üstte"))
+                        .buttonStyle(TransportStyle(size: 30)).help(tr("Her zaman üstte")).accessibilityLabel(tr("Her zaman üstte"))
                     Button { MiniPlayerController.shared.window?.orderOut(nil); model.showMiniPlayer = false; NSApp.activate(ignoringOtherApps: true) } label: { Icon(name: "fullscreen", size: 14, color: theme.ink) }
-                        .buttonStyle(TransportStyle(size: 30)).help(tr("Ana pencereye dön"))
+                        .buttonStyle(TransportStyle(size: 30)).help(tr("Ana pencereye dön")).accessibilityLabel(tr("Ana pencereye dön"))
                 }.padding(12)
             }
             .overlay(alignment: .topLeading) {
-                if expanded { Button { expanded = false } label: { Icon(name: "fullscreen-exit", size: 14, color: .white) }.buttonStyle(TransportStyle(size: 30)).padding(12) }
+                if expanded { Button { expanded = false } label: { Icon(name: "fullscreen-exit", size: 14, color: .white) }.buttonStyle(TransportStyle(size: 30)).padding(12).help(tr("Küçült")).accessibilityLabel(tr("Küçült")) }
             }
         }
         .foregroundStyle(expanded ? .white : theme.ink)

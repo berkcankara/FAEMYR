@@ -40,7 +40,7 @@ struct FaemyrApp: App {
         WindowGroup("Faemyr") {
             MainWindowView()
                 .environment(model)
-                .onAppear { delegate.model = model; MediaControls.shared.configure(model) }
+                .onAppear { delegate.model = model; MediaControls.shared.configure(model); KeyFocus.playPause = { Task { await model.togglePlayback() } } }
                 .onChange(of: model.showSettings) { if model.showSettings { SettingsController.shared.open(model) } }
         }
         .windowStyle(.hiddenTitleBar)
@@ -61,7 +61,8 @@ struct FaemyrApp: App {
             }
             CommandGroup(replacing: .undoRedo) { Button(tr("Kuyruk değişikliğini geri al")) { model.undoQueue() }.keyboardShortcut("z").disabled(model.queueUndo.isEmpty) }
             CommandMenu(tr("Oynatıcı")) {
-                Button(tr("Oynat / duraklat")) { Task { await model.togglePlayback() } }.keyboardShortcut(.space, modifiers: [])
+                // Space is handled by the key monitor below so it can reach text fields (no key equivalent here).
+                Button(tr("Oynat / duraklat") + "  (" + tr("Boşluk") + ")") { Task { await model.togglePlayback() } }
                 Button(tr("Sonraki parça")) { Task { await model.advance(natural: false) } }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Button(tr("Önceki parça")) { Task { await model.previous() } }.keyboardShortcut(.leftArrow, modifiers: .command)
                 Divider()
@@ -87,9 +88,19 @@ struct FaemyrApp: App {
     }
 }
 
-// Space must not toggle playback while typing in a text field.
+// Mac keys (accessibility, step 11): Space plays or pauses unless a text field has focus; ⌃F6 / ⌃⇧F6 move
+// focus to the next / previous pane; Esc leaves fullscreen. ⌘← / ⌘→ are menu shortcuts.
 NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+    let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
     if e.keyCode == 53, let w = NSApp.keyWindow, w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+    if e.keyCode == 49, mods.isEmpty, !KeyFocus.typing(in: e.window) {
+        MainActor.assumeIsolated { KeyFocus.playPause?() }
+        return nil
+    }
+    if e.keyCode == 97, mods == .control || mods == [.control, .shift] {
+        NotificationCenter.default.post(name: .faemyrCyclePane, object: nil, userInfo: ["back": mods.contains(.shift)])
+        return nil
+    }
     return e
 }
 if let reason = DevRunGuard.refusal(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment) {

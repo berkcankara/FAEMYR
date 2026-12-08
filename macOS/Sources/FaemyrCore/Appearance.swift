@@ -77,6 +77,20 @@ public struct Palette: Equatable {
 }
 
 public enum Themes {
+    /// macOS Increase Contrast: secondary text and lines move halfway to the text colour and become opaque,
+    /// translucent surfaces become solid. Accent and background colours are kept.
+    public static func increasedContrast(_ p: Palette) -> Palette {
+        var out = p
+        func mix(_ a: RGBA, _ b: RGBA, _ t: Double) -> RGBA {
+            RGBA(UInt8((Double(a.r) + (Double(b.r) - Double(a.r)) * t).rounded()), UInt8((Double(a.g) + (Double(b.g) - Double(a.g)) * t).rounded()),
+                 UInt8((Double(a.b) + (Double(b.b) - Double(a.b)) * t).rounded()), 255)
+        }
+        let ink = p["Ink"]
+        out.colors["Muted"] = mix(p["Muted"], ink, 0.5)
+        out.colors["Line"] = mix(p["Line"], ink, 0.35)
+        for key in ["GlassSurface", "HeaderSurface", "AlternateSurface"] { if var c = p.colors[key] { c.a = 255; out.colors[key] = c } }
+        return out
+    }
     public static let choices = [ThemeChoice(id: "dark", text: "Koyu"), ThemeChoice(id: "light", text: "Açık"), ThemeChoice(id: "warm", text: "Sıcak"), ThemeChoice(id: "oled", text: "OLED · Tam siyah")]
     static let names = ["Canvas", "Surface", "PanelSurface", "PlayerSurface", "CaptionSurface", "ControlSurface", "HoverSurface", "SelectedSurface", "Line", "Ink", "Muted", "Accent", "OnAccent", "GlassSurface", "HeaderSurface", "AlternateSurface"]
     static func values(_ id: String) -> [String] {

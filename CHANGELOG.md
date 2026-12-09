@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- The update badge at the top right now reads "Update available" with a download icon, as a rounded accent pill, instead of "Faemyr <version>". The version is in its tooltip and accessible name. It still appears only when a newer Windows release is found. `--maintenance-test` checks the label, tooltip and height and saves an image of the title bar.
+- All tracks has the same Play button as the other collection pages. It plays the rows the page shows, after its smart and rating filters, in a random order, and is disabled when the filters leave nothing. `--page-play-test` covers every rating filter.
+- The lyrics in the right panel now fade toward lines scrolled out of view, as they already did in fullscreen. `--fullscreen-lyrics-test` scrolls long lyrics in the panel and checks which edges fade.
+
 ## 1.0.0
 
 - Faemyr for Windows leaves the 0.x numbering. It builds on 0.10.55 with the fixes below; data from earlier versions is used as is.

@@ -629,7 +629,7 @@ struct FoldersControl: View {
     /// stay in the library until the disk is back or the folder is removed.
     static func status(_ root: String) -> String? {
         var dir: ObjCBool = false
-        return FileManager.default.fileExists(atPath: root, isDirectory: &dir) && dir.boolValue ? nil : tr("Bulunamadı — disk bağlı değil veya klasör taşınmış olabilir.")
+        return FileManager.default.fileExists(atPath: root, isDirectory: &dir) && dir.boolValue ? nil : tr("Bulunamadı: disk bağlı olmayabilir ya da klasör taşınmış olabilir.")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

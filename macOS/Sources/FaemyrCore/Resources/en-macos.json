@@ -32,7 +32,6 @@
   "Bu sürüm: {0}": "This version: {0}",
   "Bu sürümde sağlama toplamıyla birlikte bir macOS paketi yok.": "This release has no macOS package with a checksum.",
   "Bu yedek Windows'ta alınmış. Yalnızca dosya yolu içermeyen ayarlar, ekolayzır, “şu an dinleniyor” tercihi ve dinleme günlüğü geri yüklenir. Windows'taki ListenBrainz ve Last.fm bağlantıları ile gönderilmeyi bekleyen dinlemeler taşınmaz; bu Mac'teki hesap bağlantısı olduğu gibi kalır. Arşiv veritabanı (puanlar, çalma sayıları), çalma listeleri, favoriler, kuyruk, dinleme geçmişi ve etiket düzenlemeleri Windows yollarına bağlı olduğu için atlanır; bu Mac'teki halleri korunur.": "This backup was made on Windows. Only settings without file paths, the equalizer, the “now playing” choice and the listening log are restored. Windows' ListenBrainz and Last.fm connections and pending listens are not carried over; this Mac's account connection stays as it is. The library database (ratings, play counts), playlists, favourites, queue, play history and tag edits depend on Windows paths and are skipped; this Mac's copies are kept.",
-  "Bulunamadı — disk bağlı değil veya klasör taşınmış olabilir.": "Not found — the disk may be disconnected or the folder moved.",
   "Core Audio · Paylaşımlı": "Core Audio · Shared",
   "Core Audio · Özel (örnekleme hızı eşleme)": "Core Audio · Exclusive (sample-rate matching)",
   "DSD oynatmak için FFmpeg gerekli (brew install ffmpeg).": "Playing DSD needs FFmpeg (brew install ffmpeg).",

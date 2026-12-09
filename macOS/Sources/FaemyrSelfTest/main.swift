@@ -665,12 +665,15 @@ do {
         let finalOffer = try UpdateChecker.choose(afterOne, current: "1.0.0", allowPrerelease: false, arch: "arm64")
         check(badge(finalOffer?.version) == "1.0.1", "update badge: with the release list above, a 1.0.0 build shows the badge for 1.0.1 only")
     }
-    // The shipped Info.plist is the 1.0.0 final: build.sh reads the version from it and FaemyrPreview decides the channel.
+    // The shipped Info.plist is a final build from 1.0.0 on: build.sh reads the version from it and FaemyrPreview
+    // decides the channel.
     do {
         let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
         let info = (try? PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)) as? [String: Any] ?? [:]
-        check(info["CFBundleShortVersionString"] as? String == "1.0.0" && info["FaemyrPreview"] as? Bool == false && UpdateChecker.preReleaseTag("macos-v" + (info["CFBundleShortVersionString"] as? String ?? "")) == false,
-              "Info.plist: version 1.0.0, FaemyrPreview false (final releases only)")
+        let v = info["CFBundleShortVersionString"] as? String ?? ""
+        let parsed = UpdateChecker.parse(v)
+        check(parsed != nil && !UpdateChecker.isNewer([1, 0, 0], than: parsed!) && info["FaemyrPreview"] as? Bool == false && !UpdateChecker.preReleaseTag("macos-v" + v),
+              "Info.plist: final version \(v) (1.0.0 or later), FaemyrPreview false (final releases only)")
     }
     // build.sh writes Faemyr-macOS-<arch>-<version>.zip and the matcher needs "-macOS-<arch>-": the two must agree.
     // (No released build carries the updater yet, so a rename would change build.sh, matcher and this test together.)

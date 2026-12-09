@@ -79,6 +79,16 @@ Keep the executable and its companion files together. Do not run the application
 
 The current distribution targets Windows 10 version 1809 or newer and Windows 11, x64. Direct compatibility testing on Windows 10 is still pending. Windows media flyout and lock-screen visibility depend on the Windows version and system settings. The macOS version is being developed separately and is not included in this release.
 
+## macOS (preview)
+
+A native macOS version (SwiftUI and Core Audio) is in preview. It is published as separate pre-releases tagged `macos-v…-preview`. Requirements: Apple silicon and macOS 14 or newer.
+
+1. Download `Faemyr-macOS-arm64-<version>.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/berkcankara/FAEMYR/releases).
+2. Unzip it and move **Faemyr.app** to Applications.
+3. Right-click it and choose **Open**, then confirm once. The app is not notarized.
+
+Data lives in `~/Library/Application Support/Faemyr`. Some Windows features are not on the Mac yet: DoP/native DSD, ASIO, Last.fm, and tag writing for formats other than FLAC. See [macOS/README.md](macOS/README.md) for building and the differences from Windows.
+
 ## Build from source
 
 Install the .NET 8 SDK and PowerShell on Windows, then run:

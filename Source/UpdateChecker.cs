@@ -15,14 +15,17 @@ public sealed class UpdatePreferences
  public static UpdatePreferences Load()=>PlayerJson.Read<UpdatePreferences>(Path)??new();
  public void Save()=>PlayerJson.Write(Path,this);
 }
-// Asks GitHub for the latest release, at most once a day and only when the
+// Asks GitHub for the newest Windows release, at most once a day and only when the
 // user allows it. Only the release list is requested; nothing about the user,
 // the library or the computer is sent. A setup is downloaded only on request
 // and run only after its SHA-256 matches the release's SHA256SUMS.txt.
 public static class UpdateChecker
 {
  public const string Repository="berkcankara/FAEMYR";
- public static string LatestApi=>$"https://api.github.com/repos/{Repository}/releases/latest";
+ // The repository also carries macOS releases, so "latest" may have no
+ // Windows setup; the recent releases are listed and filtered instead.
+ public static string ReleasesApi=>$"https://api.github.com/repos/{Repository}/releases?per_page=30";
+ public const string SetupSuffix="-Windows-x64-Setup.exe";
  public static string ReleasesPage=>$"https://github.com/{Repository}/releases/latest";
  // Tests replace the network.
  public static Func<HttpMessageHandler>? HandlerFactory{get;set;}
@@ -40,28 +43,40 @@ public static class UpdateChecker
   return Version.TryParse(text,out var version)?new Version(version.Major,version.Minor,Math.Max(0,version.Build)):null;
  }
  public static bool IsNewer(Version candidate,Version current)=>candidate>current;
- // Null when there is nothing newer; throws on network or format problems.
+ // Null when there is nothing newer for Windows; throws on network or format problems.
  public static async Task<UpdateInfo?> CheckAsync(CancellationToken ct=default)
  {
   using var client=Client(TimeSpan.FromSeconds(15));
-  using var response=await client.GetAsync(LatestApi,ct);response.EnsureSuccessStatusCode();
+  using var response=await client.GetAsync(ReleasesApi,ct);response.EnsureSuccessStatusCode();
   await using var stream=await response.Content.ReadAsStreamAsync(ct);using var json=await JsonDocument.ParseAsync(stream,cancellationToken:ct);
-  var root=json.RootElement;
-  if(root.TryGetProperty("draft",out var draft)&&draft.ValueKind==JsonValueKind.True||root.TryGetProperty("prerelease",out var pre)&&pre.ValueKind==JsonValueKind.True)return null;
-  string tag=root.GetProperty("tag_name").GetString()??"";var version=Parse(tag)??throw new InvalidDataException("Unrecognised release tag: "+tag);
-  if(!IsNewer(version,Current))return null;
-  string page=root.TryGetProperty("html_url",out var url)?url.GetString()??ReleasesPage:ReleasesPage;
+  if(json.RootElement.ValueKind!=JsonValueKind.Array)throw new InvalidDataException("The release list is not a list.");
+  UpdateInfo? best=null;var current=Current;
+  foreach(var release in json.RootElement.EnumerateArray())
+   if(Windows(release) is {} info&&IsNewer(info.Version,current)&&(best==null||info.Version>best.Version))best=info;
+  return best;
+ }
+ // A published, final release with a Windows setup from the project's own
+ // downloads; anything else (drafts, pre-releases, macOS-only releases,
+ // unrecognised tags, foreign hosts) is not a Windows update.
+ static UpdateInfo? Windows(JsonElement release)
+ {
+  if(release.ValueKind!=JsonValueKind.Object)return null;
+  if(release.TryGetProperty("draft",out var draft)&&draft.ValueKind!=JsonValueKind.False||release.TryGetProperty("prerelease",out var pre)&&pre.ValueKind!=JsonValueKind.False)return null;
+  string tag=release.TryGetProperty("tag_name",out var t)&&t.ValueKind==JsonValueKind.String?t.GetString()??"":"";
+  if(Parse(tag) is not {} version)return null;
+  string page=release.TryGetProperty("html_url",out var url)&&url.ValueKind==JsonValueKind.String?url.GetString()??ReleasesPage:ReleasesPage;
   string? setupUrl=null,setupName=null,sumsUrl=null;long setupBytes=0;
-  if(root.TryGetProperty("assets",out var assets)&&assets.ValueKind==JsonValueKind.Array)
+  if(release.TryGetProperty("assets",out var assets)&&assets.ValueKind==JsonValueKind.Array)
    foreach(var asset in assets.EnumerateArray())
    {
-    string name=asset.GetProperty("name").GetString()??"",link=asset.GetProperty("browser_download_url").GetString()??"";
+    if(asset.ValueKind!=JsonValueKind.Object||!asset.TryGetProperty("name",out var n)||!asset.TryGetProperty("browser_download_url",out var l))continue;
+    string name=n.GetString()??"",link=l.GetString()??"";
     // Only the project's own GitHub downloads (the repository may be renamed).
     if(!link.StartsWith("https://github.com/"+Repository.Split('/')[0]+"/",StringComparison.OrdinalIgnoreCase))continue;
-    if(name.EndsWith("-Windows-x64-Setup.exe",StringComparison.OrdinalIgnoreCase)){setupUrl=link;setupName=name;setupBytes=asset.TryGetProperty("size",out var size)?size.GetInt64():0;}
+    if(name.EndsWith(SetupSuffix,StringComparison.OrdinalIgnoreCase)){setupUrl=link;setupName=name;setupBytes=asset.TryGetProperty("size",out var size)&&size.ValueKind==JsonValueKind.Number?size.GetInt64():0;}
     else if(name.Equals("SHA256SUMS.txt",StringComparison.OrdinalIgnoreCase))sumsUrl=link;
    }
-  return new(version,tag,page,setupUrl,setupName,setupBytes,sumsUrl);
+  return setupUrl==null?null:new(version,tag,page,setupUrl,setupName,setupBytes,sumsUrl);
  }
  // Downloads the setup to a private temporary folder and checks it against
  // SHA256SUMS.txt from the same release. Throws if anything does not match.

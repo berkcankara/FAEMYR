@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The update check now lists the repository's recent releases and offers the newest final release that has a Windows setup on the project's own GitHub downloads. Before, it read only the release marked "Latest", so a macOS release published that way would have been announced on Windows without a setup to install. macOS-only releases, pre-releases, drafts, unrecognised tags and setups on other hosts are skipped. `--maintenance-test` covers these cases.
+
 ## 0.10.55
 
 - The Albums, Artists, Browse and Favorites pages now share one header: the title on the left and, on the right, the page's tools followed by the album page's Play button, always in the same place. Play starts the page's tracks in a random order: the whole library on Albums, Artists and the Browse overview, the open genre, year, composer or folder inside Browse, and the favorite tracks or albums of the open Favorites tab. The order is shuffled into the queue once; the shuffle setting is not changed. With nothing to play the button is disabled.

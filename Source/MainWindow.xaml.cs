@@ -93,6 +93,7 @@ public partial class MainWindow : Window
    if(query.Length>0)result=result.Where(queryMatch);if(view=="tracks"&&SmartView.SelectedItem is SmartPreset preset){result=result.Where(TrackQuery.Compile(preset.Query,listening,out _));result=TrackQuery.Sort(result,preset.Sort,listening);}
    if(favoriteTracks)result=result.Where(t=>favorites.IsTrackFavorite(t.Path));if(view=="tracks")result=FavoriteStore.FilterRating(result,(RatingFilter.SelectedItem as RatingFilterChoice)?.Stars);
    var selected=(Tracks.SelectedItem as Track)?.Path;var rows=result.ToList();AlbumDiscs.Bind(Tracks,rows,albumSongs!=null&&AlbumDiscs.Multiple(albumSongs));if(selected!=null)Tracks.SelectedItem=rows.FirstOrDefault(t=>t.Path==selected);
+   if(view=="tracks")UpdatePagePlay();
    if(hero)foreach(var t in rows){if(InterfaceSettings.Current.ShowWaveforms)waveforms?.Enqueue(t,true);bitrates?.Enqueue(t);}
    PageTitle.Text=favoriteTracks?L.T("Favoriler"):view=="queue"?L.T("Çalma kuyruğu"):view=="album"?library.FirstOrDefault(t=>t.AlbumKey==albumKey)?.Album??L.T("Albüm"):view=="playlist"?CurrentPlaylist?.Name??L.T("Çalma listesi"):L.T("Tüm parçalar");SectionTitle.Text=view=="queue"?QueueHeading():"";
    if(view=="browse"){RenderBrowse();LibraryStats.Text=(browseTab=="folder"?browseValue+" · ":"")+L.T($"{rows.Count:N0} parça · {rows.Select(t=>t.AlbumKey).Distinct().Count():N0} albüm · {TimeSpan.FromSeconds(rows.Sum(t=>t.Seconds)).TotalHours:0.#} saat müzik");}

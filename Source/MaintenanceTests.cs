@@ -25,6 +25,14 @@ public static class MaintenanceTests
   new{name=$"Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe",size=4,browser_download_url=$"https://github.com/{UpdateChecker.Repository}/releases/download/{tag}/Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe"},
   new{name="SHA256SUMS.txt",size=100,browser_download_url=$"https://github.com/{UpdateChecker.Repository}/releases/download/{tag}/SHA256SUMS.txt"},
   new{name="evil-Windows-x64-Setup.exe",size=4,browser_download_url="https://example.com/evil-Windows-x64-Setup.exe"}}});
+ // A macOS release in the same repository: no Windows setup.
+ static string MacRelease(string tag,bool prerelease=false)=>JsonSerializer.Serialize(new{tag_name=tag,draft=false,prerelease,html_url=$"https://github.com/{UpdateChecker.Repository}/releases/tag/{tag}",assets=new object[]{
+  new{name=$"Faemyr-{tag.TrimStart('v')}-macOS-arm64.zip",size=4,browser_download_url=$"https://github.com/{UpdateChecker.Repository}/releases/download/{tag}/Faemyr-{tag.TrimStart('v')}-macOS-arm64.zip"},
+  new{name="SHA256SUMS.txt",size=100,browser_download_url=$"https://github.com/{UpdateChecker.Repository}/releases/download/{tag}/SHA256SUMS.txt"}}});
+ // A Windows setup that only exists on a foreign host.
+ static string ForeignRelease(string tag)=>JsonSerializer.Serialize(new{tag_name=tag,draft=false,prerelease=false,html_url=$"https://github.com/{UpdateChecker.Repository}/releases/tag/{tag}",assets=new object[]{
+  new{name=$"Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe",size=4,browser_download_url=$"https://github.com.example.com/berkcankara/FAEMYR/Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe"}}});
+ static string List(params string[] releases)=>"["+string.Join(",",releases)+"]";
  public static async Task Run(string directory)
  {
   Directory.CreateDirectory(directory);var results=new List<object>();bool allPassed=true;
@@ -79,15 +87,24 @@ public static class MaintenanceTests
   var current=UpdateChecker.Current;string newer=$"v{current.Major}.{current.Minor}.{current.Build+1}",older=$"v{current.Major}.{current.Minor}.{Math.Max(0,current.Build-1)}";
   byte[] setupBytes=[1,2,3,4];string hash=Convert.ToHexString(SHA256.HashData(setupBytes)).ToLowerInvariant();string sums=$"{hash}  Faemyr-{newer.TrimStart('v')}-Windows-x64-Setup.exe\n0000  other.zip\n";
   string latest=Release(newer);bool corrupt=false;
-  var network=new FakeNetwork(url=>url==UpdateChecker.LatestApi?Json(latest):url.EndsWith("SHA256SUMS.txt")?new(HttpStatusCode.OK){Content=new StringContent(sums)}:url.EndsWith("Setup.exe")?new(HttpStatusCode.OK){Content=new ByteArrayContent(corrupt?[9,9,9,9]:setupBytes)}:new(HttpStatusCode.NotFound));
+  var network=new FakeNetwork(url=>url==UpdateChecker.ReleasesApi?Json(latest.StartsWith("{\"tag_name\"")?List(latest):latest):url.EndsWith("SHA256SUMS.txt")?new(HttpStatusCode.OK){Content=new StringContent(sums)}:url.EndsWith("Setup.exe")?new(HttpStatusCode.OK){Content=new ByteArrayContent(corrupt?[9,9,9,9]:setupBytes)}:new(HttpStatusCode.NotFound));
   UpdateChecker.HandlerFactory=()=>network;
   var found=await UpdateChecker.CheckAsync();
   Check(found!=null&&found.Version>current&&found.SetupUrl!.Contains("github.com/")&&!found.SetupUrl.Contains("example.com"),"A newer release is found with its own GitHub setup",new{found?.Tag,found?.SetupUrl});
-  Check(network.Agents.All(a=>a=="Faemyr-update-check")&&network.Requests.All(r=>r.StartsWith("https://api.github.com/repos/"+UpdateChecker.Repository)),"The check sends a generic client name and asks only GitHub",new{network.Agents,network.Requests});
+  Check(network.Agents.All(a=>a=="Faemyr-update-check")&&network.Requests.All(r=>r==UpdateChecker.ReleasesApi),"The check sends a generic client name and asks only GitHub",new{network.Agents,network.Requests});
   latest=Release(older);Check(await UpdateChecker.CheckAsync()==null,"An older release is not offered");
   latest=Release($"v{current.ToString(3)}");Check(await UpdateChecker.CheckAsync()==null,"The same version is not offered");
   latest=Release(newer,prerelease:true);Check(await UpdateChecker.CheckAsync()==null,"Pre-releases are not offered");
-  latest="{\"tag_name\":\"nightly\"}";bool malformed=false;try{await UpdateChecker.CheckAsync();}catch(InvalidDataException){malformed=true;}Check(malformed,"An unrecognised tag is an error, not an update");
+  latest=List("{\"tag_name\":\"nightly\"}");Check(await UpdateChecker.CheckAsync()==null,"A release with an unrecognised tag is not offered");
+  latest="{\"message\":\"Not a list\"}";bool malformed=false;try{await UpdateChecker.CheckAsync();}catch(InvalidDataException){malformed=true;}Check(malformed,"A response that is not a release list is an error, not an update");
+  // The repository also publishes macOS releases; only Windows setups count.
+  string newest=$"v{current.Major}.{current.Minor}.{current.Build+2}";
+  latest=List(MacRelease(newest));Check(await UpdateChecker.CheckAsync()==null,"A newer macOS-only release is not offered on Windows");
+  latest=List(MacRelease(newest),Release(newer));var mixed=await UpdateChecker.CheckAsync();
+  Check(mixed!=null&&mixed.Tag==newer&&mixed.SetupName!.EndsWith(UpdateChecker.SetupSuffix),"With a newer macOS release listed first, the newest Windows release is offered",new{mixed?.Tag,mixed?.SetupName});
+  latest=List(Release(newer),Release(newest,prerelease:true),MacRelease(newest,prerelease:true));Check((await UpdateChecker.CheckAsync())?.Tag==newer,"Pre-releases beside a final release are skipped");
+  latest=List(ForeignRelease(newest));Check(await UpdateChecker.CheckAsync()==null,"A setup only on a look-alike host is not offered");
+  latest=List(Release(older),Release(newer),Release($"v{current.ToString(3)}"));Check((await UpdateChecker.CheckAsync())?.Tag==newer,"The newest Windows release is chosen whatever the list order");
   latest=Release(newer);var info=(await UpdateChecker.CheckAsync())!;string setup=await UpdateChecker.DownloadAsync(info);
   Check(File.Exists(setup)&&File.ReadAllBytes(setup).SequenceEqual(setupBytes),"A setup matching SHA256SUMS.txt is downloaded",new{setup=Path.GetFileName(setup)});
   corrupt=true;File.Delete(setup);bool rejected=false;try{await UpdateChecker.DownloadAsync(info);}catch(InvalidDataException){rejected=true;}

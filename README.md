@@ -2,22 +2,30 @@
 
 Faemyr is a customizable, local-first music player for Windows, combining high-resolution audio with a modern modular interface and a personal music library. Current version: **0.10.55**.
 
-Faemyr plays the music files on your computer. Library scanning, artwork and audio visualization work locally. Optional online lyrics, artist photographs and Wikipedia summaries require an internet connection. The interface is available in English and Turkish. 
+Faemyr plays the music files on your computer. Library scanning, artwork, statistics and audio visualization work locally. Optional online lyrics, artist photographs, Wikipedia summaries, cover search, ListenBrainz scrobbling and the update check require an internet connection; each can be left off. The interface is available in English and Turkish. 
 
 Friendly Note: Since none of my friends helped me on trying it on the development (and to this day), I only fixed bugs, and added features that I came across on my own usage and my own PC specs, so if you contact me through berkcankara.iletisim@gmail.com to share any kind of feedbacks, I'll appreciate it!
 
 ## Features
 
 - Browse albums and artists, search your collection, and manage queues, playlists and smart playlists.
+- A Browse page for genres, years, composers and folders, and a shuffle Play button in the same place on the Albums, Artists, Browse and Favorites pages.
 - Group albums and artists by letter; multi-disc albums show separate numbered disc headings in track order.
+- Album and playlist pages that scroll as one framed page, with a format badge rimmed in bronze, silver or gold by resolution.
 - Artist profiles with photographs, localized Wikipedia biographies, attribution and offline caching.
-- Track and album favorites, five-star ratings, and library filters.
+- Track and album favorites, five-star ratings, library filters, Play next, and M3U/M3U8 playlist import and export.
+- Listening statistics (most played tracks, albums and artists by period) and a local radio that keeps playing similar tracks from your library.
+- A tag editor for tracks and whole albums. Changes stay inside Faemyr by default, with undo history; writing to files is opt-in. An optional online cover search runs only when you ask.
+- ListenBrainz scrobbling with an offline queue; nothing is sent until an account is connected.
 - FLAC, ALAC, WAV, AIFF, WavPack and other supported audio formats; detailed metadata and signal-path information.
-- Automatic compatible audio output, manual device selection, WASAPI shared/exclusive output, ReplayGain and high-resolution playback.
-- Real-time oscilloscope, spectrum analyzer, VU meter and spectrogram.
-- Local or optional online lyrics, synchronized scrolling and click-to-seek on timed lyrics.
-- Fullscreen and resizable mini player, track notifications, keyboard media keys, and Windows taskbar/media controls.
+- Automatic compatible audio output, manual device selection, WASAPI shared/exclusive output, opt-in ASIO and native DSD over ASIO, ReplayGain and high-resolution playback.
+- Optional crossfade between albums (gapless and bit-perfect within an album), headphone crossfeed and a sleep timer that fades out without changing your volume.
+- Real-time oscilloscope, spectrum analyzer, VU meter and spectrogram, and a fullscreen visualizer with eight scenes that adapts its frame rate to your display.
+- Local or optional online lyrics, synchronized scrolling and click-to-seek on timed lyrics, also beside the fullscreen visualizer.
+- Fullscreen player with a classic or glass style, resizable mini player, track notifications, keyboard media keys, and Windows taskbar/media controls.
 - Modular interface with customizable themes, accent colors, artwork backgrounds, translucent panels and a pure-black OLED theme.
+- A searchable settings window, screen reader names, keyboard navigation and Windows high contrast support.
+- Settings → Maintenance: update check, daily backups with restore, a diagnostics package and an error log.
 
 ## Screenshots and feature demos
 

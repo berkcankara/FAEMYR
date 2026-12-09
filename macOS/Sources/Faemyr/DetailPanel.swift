@@ -98,7 +98,9 @@ struct LyricsCard: View {
                 Text(tr("Şarkı sözleri")).font(theme.font(18, .semibold))
                 if !model.lyricLines.isEmpty { Text(tr("• Senkron")).font(theme.font(12)).foregroundStyle(theme.muted).opacity(0.72) }
             }
-            Text(model.lyricsStatus).font(theme.font(11)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 8).padding(.bottom, 10)
+            if model.lyricsStatus.isEmpty { Spacer().frame(height: 12) } else {
+                Text(model.lyricsStatus).font(theme.font(11)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true).padding(.top, 8).padding(.bottom, 10)
+            }
             if !model.lyricLines.isEmpty {
                 LyricsLines(fontSize: theme.ui.lyricsFontSize, fullscreen: false).frame(maxHeight: 300)
             } else if let doc {

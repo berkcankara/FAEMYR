@@ -77,6 +77,23 @@ import FaemyrCore
         check(FoldersControl.status(NSTemporaryDirectory()) == nil && FoldersControl.status("/Volumes/Faemyr-Check-Missing-\(UUID().uuidString)/Müzik") != nil,
               "Settings marks a missing music folder and leaves an existing one plain")
 
+        // Lyrics status line: synced lyrics have no "Zamanlı sözler" text ("• Senkron" by the title says it), so
+        // synced lyrics found online leave it empty; local ones keep their source; plain and instrumental keep
+        // their kind.
+        do {
+            func doc(_ source: String, synced: Bool = false, instrumental: Bool = false) -> LyricsDocument {
+                var d = LyricsDocument(); d.source = source; d.plain = "satır"; d.instrumental = instrumental
+                if synced { d.synced = "[00:01.00]satır" }
+                return d
+            }
+            let onlineSynced = AppModel.lyricsDescription(doc("LRCLIB", synced: true))
+            let localSynced = AppModel.lyricsDescription(doc("Dosyadan", synced: true))
+            check(onlineSynced.isEmpty && localSynced == tr("Dosyadan")
+                  && AppModel.lyricsDescription(doc("LRCLIB")) == String(tr(" · Düz sözler").dropFirst(3))
+                  && AppModel.lyricsDescription(doc("LRCLIB", instrumental: true)) == String(tr(" · Enstrümantal").dropFirst(3)),
+                  "lyrics status: no \"Zamanlı sözler\" for synced lyrics (online: \"\(onlineSynced)\", file: \"\(localSynced)\"); plain and instrumental keep their label")
+        }
+
         // Track list headers fit their columns in both languages, wide and narrow ("Dura…" in English).
         for lang in ["tr", "en"] {
             L.apply(lang)

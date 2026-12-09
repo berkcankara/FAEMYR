@@ -966,7 +966,7 @@ final class AppModel {
             let doc = await service.local(t)
             guard !Task.isCancelled, now === t || inspected === t else { return }
             lyricsDocument = doc; lyricLines = doc?.lines ?? []; lyricActive = -2
-            lyricsStatus = doc == nil ? tr("Dosyada söz yok. İnternette arayabilirsin.") : lyricsDescription(doc!)
+            lyricsStatus = doc == nil ? tr("Dosyada söz yok. İnternette arayabilirsin.") : Self.lyricsDescription(doc!)
             lyricsBusy = false
             // A playing track with no lyrics in the file or cache is searched online once, after a short
             // delay so skipping through tracks only searches the one that keeps playing (LyricsPanel.cs).
@@ -979,9 +979,11 @@ final class AppModel {
             }
         }
     }
-    /// Online provider names (LRCLIB, lyrics.ovh) are not shown; local sources keep their label.
-    func lyricsDescription(_ d: LyricsDocument) -> String {
-        let kind = d.instrumental ? tr(" · Enstrümantal") : !d.synced.isEmpty ? tr(" · Zamanlı sözler") : tr(" · Düz sözler")
+    /// Online provider names (LRCLIB, lyrics.ovh) are not shown; local sources keep their label. Synced lyrics
+    /// get no kind of their own ("• Senkron" beside the title says it), so synced lyrics found online have no
+    /// status line at all.
+    static func lyricsDescription(_ d: LyricsDocument) -> String {
+        let kind = d.instrumental ? tr(" · Enstrümantal") : !d.synced.isEmpty ? "" : tr(" · Düz sözler")
         return LyricsService.isOnline(d) ? String(kind.dropFirst(3)) : tr(d.source) + kind
     }
     func fetchLyrics(automatic: Bool = false) {
@@ -1001,8 +1003,8 @@ final class AppModel {
                 if localShown && !LyricsService.isSynced(doc) {
                     lyricsStatus = tr("İnternette zamanlı söz bulunamadı. Dosyadaki sözler gösteriliyor.")
                 } else if let doc {
-                    lyricsDocument = doc; lyricLines = doc.lines; lyricActive = -2; lyricsStatus = lyricsDescription(doc)
-                    do { try await service.save(t, doc) } catch { lyricsStatus = lyricsDescription(doc) + tr(" · Çevrimdışı kaydedilemedi.") }
+                    lyricsDocument = doc; lyricLines = doc.lines; lyricActive = -2; lyricsStatus = Self.lyricsDescription(doc)
+                    do { try await service.save(t, doc) } catch { let d = Self.lyricsDescription(doc), note = tr(" · Çevrimdışı kaydedilemedi."); lyricsStatus = d.isEmpty ? String(note.dropFirst(3)) : d + note }
                 } else { lyricsStatus = automatic ? tr("Dosyada söz yok; internette de eşleşen söz bulunamadı.") : tr("Bu kayıtla eşleşen söz bulunamadı.") }
             } catch is URLError { lyricsStatus = tr("İnternet bağlantısı veya söz servisine erişim yok. Yeniden deneyebilirsin.") }
             catch { lyricsStatus = error.localizedDescription }

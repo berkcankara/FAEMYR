@@ -126,6 +126,9 @@ struct LyricsLines: View {
     @Environment(\.theme) var theme
     var fontSize: Double
     var fullscreen: Bool
+    /// Right panel: the ScrollEdgeFade.cs fade (top and bottom, only where more lines lie beyond), as on
+    /// Windows. Fullscreen keeps its own fixed fade around the centred line.
+    @Local private var edges = ScrollEdges()
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -146,9 +149,10 @@ struct LyricsLines: View {
                     }
                 }
                 .padding(.vertical, fullscreen ? 200 : 0)
+                .background(fullscreen ? nil : ScrollEdgeProbe(edges: $edges))
             }
             .scrollIndicators(.never)
-            .mask(fullscreen ? AnyView(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15), .init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)) : AnyView(Color.black))
+            .mask(fullscreen ? AnyView(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15), .init(color: .black, location: 0.85), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)) : AnyView(EdgeFade(edges: edges)))
             .onChange(of: model.lyricActive) {
                 guard model.lyricsPrefs.followCurrentLine, model.lyricActive >= 0 else { return }
                 withAnimation(.easeInOut(duration: 0.45)) { proxy.scrollTo(model.lyricActive, anchor: UnitPoint(x: 0, y: fullscreen ? 0.5 : 0.35)) }

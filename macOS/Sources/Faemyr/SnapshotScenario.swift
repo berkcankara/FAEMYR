@@ -8,7 +8,7 @@ import FaemyrCore
 /// FAEMYR_SNAPSHOT_SYNTHETIC=1 | one | big   made-up library: seven albums (every format and quality tier,
 ///     Turkish characters, a very long title), one album, or the seven plus a 1500-track album.
 /// `--do step` (repeatable): favorites, favtab=albums|tracks, browse=genre|year|composer|folder, drill,
-///     history, stats=all|30|<year>, now, queue, radio, playlists, open=playlist:<n>, missingroot,
+///     history, stats=all|30|<year>, now, queue, radio, playlists, open=playlist:<n>, missingroot, panellyrics=<line>,
 ///     accent=#RRGGBB, albumbg=on|off
 /// Extra `--view` names: mini, mini-expanded, menu-track, menu-album, alert-restore, alert-diagnostics,
 ///     alert-deleteplaylist, playlisteditor, playlisteditor-smart, rawmetadata.
@@ -114,6 +114,15 @@ import FaemyrCore
             case "openalbum": if let t = model.library.first(where: { $0.album.contains(value) }) { model.openAlbum(t.albumKey) }
             case "openartist": model.openArtist(value)
             case "fslyrics": model.fullscreenLyrics = value != "off"
+            case "panellyrics":
+                // A made-up playing track with 24 timed lines in the right panel; the value is the active line.
+                if model.now == nil { model.now = model.library.first }
+                model.ui.showRightPanel = true; model.panel.showLyrics = true
+                var d = LyricsDocument(); d.source = "LRCLIB"; d.synced = "[00:00.00]x"
+                model.lyricsDocument = d; model.lyricsStatus = AppModel.lyricsDescription(d)
+                model.lyricLines = (0..<24).map { LyricLine(seconds: Double($0 * 4), text: ["Işıklar akar camda", "Şehir uyurken biz yoldayız", "Bir şarkı kalır geriye ve sabaha kadar sürer", "Rüzgâr taşır sesimizi"][$0 % 4] + " \($0 + 1)") }
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                model.lyricActive = Int(value) ?? 0
             case "missingroot": model.roots = [root, "/Volumes/Çıkarılmış Disk/Müzik"]
             case "accent": model.appearance.accent = value; model.applyAppearance()
             case "albumbg": model.ui.albumArtworkBackground = value == "on"; model.refresh()

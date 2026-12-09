@@ -38,7 +38,7 @@ struct TrackTable: View {
                         // stays at the top once the header is gone. Rows stay lazy.
                         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                             if hero { HeroHeader().id(HeroHeader.anchor) }
-                            Section(header: TrackHeader(cols: cols)) {
+                            Section(header: TrackHeader(cols: cols, topRadius: hero ? theme.panelRadius : 0)) {
                                 ForEach(Array(rows.enumerated()), id: \.offset) { i, t in
                                     if model.discGrouped && (i == 0 || rows[i - 1].albumDisc != t.albumDisc) {
                                         HStack(spacing: 10) {
@@ -57,7 +57,12 @@ struct TrackTable: View {
                         }
                         // The list's glass starts where the list does, under the header.
                         .background(alignment: .top) {
-                            if hero { VStack(spacing: 0) { Color.clear.frame(height: heroHeight); GlassBackdrop() } }
+                            if hero {
+                                VStack(spacing: 0) {
+                                    Color.clear.frame(height: heroHeight)
+                                    GlassBackdrop().clipShape(UnevenRoundedRectangle(topLeadingRadius: theme.panelRadius, topTrailingRadius: theme.panelRadius, style: .continuous))
+                                }
+                            }
                         }
                         .background(PageScrollKeeper(key: model.pageScrollKey))
                         .id(model.revision)
@@ -103,6 +108,8 @@ struct GlassBackdrop: View {
 struct TrackHeader: View {
     @Environment(\.theme) var theme
     let cols: TrackColumns
+    /// On album and playlist pages the list is a rounded panel of its own under the page header.
+    var topRadius: CGFloat = 0
     var body: some View {
         HStack(spacing: 0) {
             if cols.favorite { Icon(name: "heart", size: 18, color: theme.muted).frame(width: 36).help(tr("Favoriler")) }
@@ -119,7 +126,7 @@ struct TrackHeader: View {
         }
         .font(theme.font(14)).foregroundStyle(theme.muted).lineLimit(1)
         .frame(height: 40)
-        .background(theme.c("HeaderSurface"))
+        .background(UnevenRoundedRectangle(topLeadingRadius: topRadius, topTrailingRadius: topRadius, style: .continuous).fill(theme.c("HeaderSurface")))
     }
     func cell(_ t: String, _ w: CGFloat) -> some View { Text(t).padding(.horizontal, 12).frame(width: w, alignment: .leading) }
 }

@@ -163,9 +163,16 @@ final class VisualizerHostView: NSView {
         front = 1 - front
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer?.contents = surface
-        layer?.contentsRect = CGRect(x: 0, y: 0, width: CGFloat(size.width) / CGFloat(surface.width), height: CGFloat(size.height) / CGFloat(surface.height))
+        // The frame fills the surface's top-left corner (rows from the top). macOS measures contentsRect from the
+        // image's bottom, so the crop starts at 1 − h; y = 0 showed the unused bottom rows as a black band.
+        layer?.contentsRect = Self.visibleRect(width: size.width, height: size.height, capacityWidth: surface.width, capacityHeight: surface.height)
         CATransaction.commit()
         return true
+    }
+
+    static func visibleRect(width: Int, height: Int, capacityWidth: Int, capacityHeight: Int) -> CGRect {
+        let w = CGFloat(width) / CGFloat(max(1, capacityWidth)), h = CGFloat(height) / CGFloat(max(1, capacityHeight))
+        return CGRect(x: 0, y: 1 - h, width: w, height: h)
     }
 
     static func onBattery() -> Bool {

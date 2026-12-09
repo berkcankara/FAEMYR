@@ -7,6 +7,24 @@ import FaemyrCore
 @MainActor enum Snapshot {
     /// True while an offscreen snapshot is being rendered (views that need a live display draw a still).
     static var running = false
+    static func syntheticLibrary() -> [Track] {
+        func album(_ name: String, _ artist: String, _ count: Int, _ codec: String, _ bits: Int, _ rate: Int, year: Int, genre: String) -> [Track] {
+            AlbumPageCheck.tracks(album: name, artist: artist, count: count, codec: codec, bits: bits, rate: rate).enumerated().map { i, t in
+                t.fields = [MetadataField("Vorbis / GENRE", genre), MetadataField("Vorbis / DATE", String(year))]
+                if codec == "dsf" { t.dsdRate = rate; t.sampleRate = rate / 8; t.bits = 1 }
+                t.title = ["Işıklar", "Gece Yarısı", "Şehir", "Ağır Çekim", "İlk Kar", "Rüzgâr", "Öğle Sıcağı", "Çınar"][i % 8] + " \(i + 1)"
+                t.seconds = Double(180 + (i * 37) % 240); t.bitRate = Int64(codec == "mp3" ? 320_000 : bits * min(rate, 384000) * 2 * 6 / 10); return t
+            }
+        }
+        return album("Altın Plak", "Örnek Orkestra", 12, "flac", 24, 192000, year: 2021, genre: "Klasik")
+            + album("Gümüş Işık", "Ayşe Gül", 10, "flac", 24, 96000, year: 2019, genre: "Caz")
+            + album("Bronz Şehir", "Ilgaz", 10, "flac", 16, 44100, year: 2004, genre: "Elektronik")
+            + album("Kayıp Kaset", "Ilgaz", 8, "mp3", 16, 44100, year: 1998, genre: "Pop")
+            + album("DSD Gece", "İğneada Dörtlüsü", 6, "dsf", 1, 2822400, year: 2023, genre: "Caz")
+            + album("Çok Uzun Bir Albüm Adı Olan ve Hiç Bitmeyecek Gibi Görünen Albüm İsmi (Genişletilmiş Sürüm)", "Şükrü Ağaoğlu ve Çok Uzun İsimli Topluluğu", 14, "aiff", 16, 48000, year: 2012, genre: "Rock")
+            + album("Sessiz İğne", "Ayşe Gül", 9, "m4a", 24, 48000, year: 2016, genre: "Caz")
+    }
+
     static func runIfRequested() -> Bool {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { return false }
@@ -23,6 +41,7 @@ import FaemyrCore
         let model = AppModel()
         if view == "verify-handover" { Task { @MainActor in await HandoverCheck.run(model) }; app.run(); return true }
         if view == "verify-fullscreen-frame" { Task { @MainActor in await FullscreenFrameCheck.run(model) }; app.run(); return true }
+        if view == "verify-ui" { Task { @MainActor in UICheck.run() }; app.run(); return true }
         if view == "verify-watch" { Task { @MainActor in await WatchCheck.run(model) }; app.run(); return true }
         if view == "verify-settings" {
             // Every catalog row must have a control (an empty one for information rows).
@@ -35,6 +54,9 @@ import FaemyrCore
         if view == "verify-album" { Task { @MainActor in await AlbumPageCheck.run(model, size: size) }; app.run(); return true }
         Task { @MainActor in
             for _ in 0..<300 where !model.libraryReady || model.scanning { try? await Task.sleep(nanoseconds: 100_000_000) }
+            // FAEMYR_SNAPSHOT_SYNTHETIC=1: a made-up library (no files; every format and quality tier, Turkish
+            // characters, a very long title). Nothing is read or played.
+            if ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_SYNTHETIC"] != nil { model.library = Self.syntheticLibrary(); model.ui.showWaveforms = false; model.refresh() }
             if args.contains("--play"), let first = AlbumDiscs.order(model.library.filter { $0.albumKey == (model.library.first?.albumKey ?? "") }).first {
                 model.queue = AlbumDiscs.order(model.library.filter { $0.albumKey == first.albumKey }); model.queueIndex = 0; model.order.reset(model.queue.count, 0)
                 try? await model.play(first, start: 30)

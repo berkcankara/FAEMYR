@@ -14,12 +14,26 @@ import FaemyrCore
         if let w = window { model.settingsJump += 1; w.makeKeyAndOrderFront(nil); return }
         snapshot = (model.themeId, model.appearance, model.ui, model.panel, model.audioPrefs, model.lyricsPrefs, model.photoPrefs, model.visualizerMode, model.playerPrefs, model.equalizerPrefs, model.playbackPrefs)
         committed = false
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 860), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        w.title = tr("Faemyr — Ayarlar"); w.titlebarAppearsTransparent = true; w.minSize = NSSize(width: 820, height: 600)
-        w.contentView = NSHostingView(rootView: SettingsView(close: { [weak self] save in self?.finish(save) }).environment(model).environment(EqualizerDraft(model)))
+        let screen = (NSApp.mainWindow?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = Self.frame(near: NSApp.mainWindow?.frame, visible: screen)
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: frame.size), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        w.title = tr("Faemyr — Ayarlar"); w.titlebarAppearsTransparent = true
+        w.minSize = NSSize(width: min(820, screen.width), height: min(600, screen.height))
+        let host = NSHostingView(rootView: SettingsView(close: { [weak self] save in self?.finish(save) }).environment(model).environment(EqualizerDraft(model)))
+        host.sizingOptions = []   // the content scrolls; it must never grow the window past the screen
+        w.contentView = host
         w.delegate = self; w.isReleasedWhenClosed = false
-        if let main = NSApp.mainWindow { let f = main.frame; w.setFrameOrigin(NSPoint(x: f.midX - 530, y: max(f.minY, f.midY - 430))) } else { w.center() }
+        w.setFrame(frame, display: false)
         window = w; w.makeKeyAndOrderFront(nil)
+    }
+    /// 1060 × 860 when there is room, otherwise the screen's visible area less a margin, so Save and Cancel at
+    /// the bottom are always on screen; centred on the main window and kept inside the visible area.
+    static func frame(near main: NSRect?, visible: NSRect) -> NSRect {
+        let width = min(1060, (visible.width - 40).rounded(.down)), height = min(860, (visible.height - 24).rounded(.down))
+        let center = main.map { NSPoint(x: $0.midX, y: $0.midY) } ?? NSPoint(x: visible.midX, y: visible.midY)
+        let x = (center.x - width / 2).clamped(visible.minX + 20, visible.maxX - 20 - width)
+        let y = (center.y - height / 2).clamped(visible.minY + 12, visible.maxY - 12 - height)
+        return NSRect(x: x.rounded(.down), y: y.rounded(.down), width: width, height: height)
     }
     func finish(_ save: Bool) {
         guard let model else { return }

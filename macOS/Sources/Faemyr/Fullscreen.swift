@@ -73,11 +73,9 @@ struct FullscreenPlayer: View {
                         Button { model.fullscreen = false } label: { Icon(name: "fullscreen-exit", size: 24, color: theme.ink) }
                             .buttonStyle(TransportStyle(size: 44)).padding(.leading, 12).help(tr("Tam ekrandan çık (Esc / F11)")).accessibilityLabel(tr("Tam ekrandan çık (Esc / F11)"))
                         }
-                        // Over the visualizer the buttons sit on glass so they stay visible on any scene.
-                        .padding(vizOn ? 5 : 0)
-                        .modifier(TopButtonsGlass(on: vizOn, light: model.themeId == "light"))
+                        // Only the icons, as on Windows (FullscreenTopButtons): no frame behind them, also over the visualizer.
                     }
-                    .padding(.horizontal, vizOn ? 27 : 32).padding(.vertical, vizOn ? 7 : 12).frame(height: 74)
+                    .padding(.horizontal, 32).padding(.vertical, 12).frame(height: 74)
                     .opacity(topVisible ? 1 : 0).allowsHitTesting(topVisible)
                     .animation(.easeInOut(duration: topVisible ? 0.18 : 0.42), value: topVisible)
                     ZStack {
@@ -219,13 +217,6 @@ struct FullscreenPlayer: View {
         _ = nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
             MainActor.assumeIsolated { watched.remove(id); saved[id] = nil }
         }
-    }
-}
-
-struct TopButtonsGlass: ViewModifier {
-    let on: Bool, light: Bool
-    func body(content: Content) -> some View {
-        if on { content.modifier(GlassModule(light: light)).environment(\.fullscreenGlassBright, true) } else { content }
     }
 }
 

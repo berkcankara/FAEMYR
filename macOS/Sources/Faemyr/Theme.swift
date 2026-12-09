@@ -61,7 +61,7 @@ enum SvgIcons {
         return result
     }
 
-    /// Minimal SVG path parser for the commands used by Faemyr's icons (M L H V C A Z).
+    /// Minimal SVG path parser for the commands used by Faemyr's icons (M L H V C S Q T A Z).
     static func parse(_ d: String) -> Path {
         var tokens: [String] = []; var cur = ""
         func flush() { if !cur.isEmpty { tokens.append(cur); cur = "" } }
@@ -74,12 +74,16 @@ enum SvgIcons {
         }
         flush()
         var p = Path(); var i = 0; var cmd = "M"; var pt = CGPoint.zero; var start = CGPoint.zero
+        // The previous command's last control point, reflected by S and T (smooth curves).
+        var lastCubic: CGPoint?, lastQuad: CGPoint?
         func num() -> CGFloat { defer { i += 1 }; return i < tokens.count ? CGFloat(Double(tokens[i]) ?? 0) : 0 }
         func isNum() -> Bool { i < tokens.count && !(tokens[i].first?.isLetter ?? false) }
         while i < tokens.count {
             if let f = tokens[i].first, f.isLetter { cmd = tokens[i]; i += 1 }
             let rel = cmd.lowercased() == cmd
-            switch cmd.uppercased() {
+            let upper = cmd.uppercased(), prevCubic = lastCubic, prevQuad = lastQuad
+            lastCubic = nil; lastQuad = nil
+            switch upper {
             case "M":
                 var x = num(), y = num(); if rel { x += pt.x; y += pt.y }
                 pt = CGPoint(x: x, y: y); start = pt; p.move(to: pt); cmd = rel ? "l" : "L"
@@ -89,7 +93,20 @@ enum SvgIcons {
             case "C":
                 var c1 = CGPoint(x: num(), y: num()), c2 = CGPoint(x: num(), y: num()), e = CGPoint(x: num(), y: num())
                 if rel { c1.x += pt.x; c1.y += pt.y; c2.x += pt.x; c2.y += pt.y; e.x += pt.x; e.y += pt.y }
-                p.addCurve(to: e, control1: c1, control2: c2); pt = e
+                p.addCurve(to: e, control1: c1, control2: c2); pt = e; lastCubic = c2
+            case "S":
+                var c2 = CGPoint(x: num(), y: num()), e = CGPoint(x: num(), y: num())
+                if rel { c2.x += pt.x; c2.y += pt.y; e.x += pt.x; e.y += pt.y }
+                let c1 = prevCubic.map { CGPoint(x: 2 * pt.x - $0.x, y: 2 * pt.y - $0.y) } ?? pt
+                p.addCurve(to: e, control1: c1, control2: c2); pt = e; lastCubic = c2
+            case "Q":
+                var c = CGPoint(x: num(), y: num()), e = CGPoint(x: num(), y: num())
+                if rel { c.x += pt.x; c.y += pt.y; e.x += pt.x; e.y += pt.y }
+                p.addQuadCurve(to: e, control: c); pt = e; lastQuad = c
+            case "T":
+                var e = CGPoint(x: num(), y: num()); if rel { e.x += pt.x; e.y += pt.y }
+                let c = prevQuad.map { CGPoint(x: 2 * pt.x - $0.x, y: 2 * pt.y - $0.y) } ?? pt
+                p.addQuadCurve(to: e, control: c); pt = e; lastQuad = c
             case "A":
                 let rx = num(), ry = num(), rot = num(), large = num() != 0, sweep = num() != 0
                 var e = CGPoint(x: num(), y: num()); if rel { e.x += pt.x; e.y += pt.y }

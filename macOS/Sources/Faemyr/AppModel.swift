@@ -712,10 +712,12 @@ final class AppModel {
         try? await play(t)
     }
 
-    /// PagePlay.cs: the tracks the page's shuffle Play button plays.
+    /// PagePlay.cs: the tracks the page's shuffle Play button plays. On All tracks: the rows the page shows,
+    /// after the smart view, the star filter and the search.
     func pagePlayTracks() -> [Track] {
         switch view {
         case "albums", "artists": return library
+        case "tracks": return trackRows
         case "favorites": return favoritesTab == "albums" ? library.filter { favorites.isAlbumFavorite($0.albumKey) } : library.filter { $0.isFavorite }
         case "browse": return browseTracks()
         default: return []

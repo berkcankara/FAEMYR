@@ -137,14 +137,14 @@ struct MainContent: View {
     }
 }
 
-/// One header for Albums, Artists, Browse and Favorites (v0.10.55, PagePlay.cs): the title on the left; on the
+/// One header for Albums, Artists, All tracks, Browse and Favorites (v0.10.55, PagePlay.cs): the title on the left; on the
 /// right the page's tools and the shuffle Play button, always in the same place, every control 40 pt high.
 /// In a narrow window the "Sırala" captions go first, then the sort boxes narrow (235 → 150), then Play
 /// becomes a round icon; the title keeps priority and truncates only as a last resort.
 struct PageHeader: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
-    var hasPlay: Bool { ["albums", "artists", "favorites", "browse"].contains(model.view) }
+    var hasPlay: Bool { ["albums", "artists", "tracks", "favorites", "browse"].contains(model.view) }
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
             Text(model.pageTitle).font(theme.font(theme.ui.pageTitleSize, .semibold)).lineLimit(1).truncationMode(.tail).layoutPriority(1)

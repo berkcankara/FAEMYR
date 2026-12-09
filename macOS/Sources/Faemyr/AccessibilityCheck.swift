@@ -114,6 +114,18 @@ import FaemyrCore
         model.update = nil
         check(!UpdateBadge.label.contains("9") && UpdateBadge.tooltip("9.9.9").contains("9.9.9"), "update badge: the label has no version number; the tooltip has it")
 
+        // All tracks has the page's shuffle Play button too, and it plays exactly the rows the page shows.
+        do {
+            model.navigate("tracks")
+            let (window, host) = host(MainWindowView().environment(model), NSSize(width: 1120, height: 720)); await settle()
+            var found = Found(); walk(host, &found, "all tracks")
+            let f = found.frames[tr("Karışık sırayla oynat")]
+            let rows = model.trackRows.map(\.path), plays = model.pagePlayTracks().map(\.path)
+            check(f.map { window.frame.contains($0) } == true && !rows.isEmpty && plays == rows,
+                  "All tracks: the shuffle Play button is in the page header and plays the \(rows.count) rows shown")
+            window.orderOut(nil)
+        }
+
         // The sidebar at the minimum window size (1120×720) and the default height: every page button sits
         // fully above Settings (walkthrough: "Statistics" was half hidden at 720 pt).
         for height in [720.0, 900.0] {

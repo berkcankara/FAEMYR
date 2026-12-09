@@ -83,7 +83,7 @@ public sealed class AlbumCard
  public string FavoriteAction=>L.T(IsFavorite?"Albümü favorilerden çıkar":"Albümü favorilere ekle");
  public string Detail => L.T($"{Artist} · {Count} parça");
  public string CountLabel => L.T($" · {Count} parça");
- public string Tooltip=>$"{Title}\n{Artist} · "+(Year>0?$"{Year} · ":"")+$"{Count} parça";
+ public string Tooltip=>$"{Title}\n{Artist} · "+(Year>0?$"{Year} · ":"")+L.T($"{Count} parça");
 }
 public static class Paths
 {

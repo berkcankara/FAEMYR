@@ -82,6 +82,19 @@ public static class PlaylistCoverTests
     Dialog(dialog=>{((LocalPlaylist)dialog.DataContext).Cover=red;Click(Button(dialog,"Kaydet"));},()=>Call(window,"EditPlaylist_Click",window,new RoutedEventArgs()));
     Check(File.Exists(store.Items.Single(p=>p.Id==id).Cover),"Cover remains changeable after removing a previous cover: "+kind);
    }
+   // The playlist header keeps room for its title at every window size.
+   var widths=new List<object>();bool roomy=true;
+   foreach(var (w,h) in new[]{(1120.0,720.0),(1280.0,800.0),(1440.0,900.0)})
+   {
+    window.WindowState=WindowState.Normal;window.Width=w;window.Height=h;window.UpdateLayout();await Task.Delay(250);window.UpdateLayout();
+    var text=Field<FrameworkElement>(window,"HeroText");var tools=Field<FrameworkElement>(window,"HeroTools");var name=Field<FrameworkElement>(window,"AlbumName");
+    var hero=Field<FrameworkElement>(window,"AlbumHero");var toolsRight=tools.TranslatePoint(new Point(tools.ActualWidth,0),hero).X;
+    bool ok=text.ActualWidth>=160&&name.ActualHeight>0&&toolsRight<=hero.ActualWidth+.5;roomy&=ok;
+    var shot=new RenderTargetBitmap((int)Math.Ceiling(hero.ActualWidth),(int)Math.Ceiling(hero.ActualHeight),96,96,PixelFormats.Pbgra32);shot.Render(hero);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(shot));using(var file=File.Create(Path.Combine(directory,$"playlist-hero-{w:0}.png")))png.Save(file);
+    widths.Add(new{w,text=Math.Round(text.ActualWidth),name=Math.Round(name.ActualHeight),toolsRight=Math.Round(toolsRight),hero=Math.Round(hero.ActualWidth),ok});
+   }
+   File.WriteAllText(Path.Combine(directory,"playlist-hero-widths.json"),JsonSerializer.Serialize(widths,new JsonSerializerOptions{WriteIndented=true}));
+   Check(roomy,"The playlist header keeps at least 160 px for its title and fits its buttons at 1120, 1280 and 1440 px");
    Check(!Field<AudioEngine>(window,"audio").DeviceStarted,"All playlist cover changes complete without starting audio");
   }
   finally{window?.Close();File.WriteAllText(Path.Combine(directory,"playlist-cover-results.json"),JsonSerializer.Serialize(checks,new JsonSerializerOptions{WriteIndented=true}));}

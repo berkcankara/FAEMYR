@@ -18,7 +18,7 @@ public partial class MainWindow
   libraryCancelScan=new Button{Content=L.T("Taramayı durdur")};libraryCancelScan.Click+=CancelScan_Click;
   var status=SettingsKit.Note();status.Margin=new Thickness(0,10,0,0);status.SetBinding(TextBlock.TextProperty,new Binding(nameof(TextBlock.Text)){Source=Status});
   folders.Row(L.T("Müzik klasörleri"),L.T("Faemyr bu klasörlerdeki müzikleri tarar ve değişiklikleri izler. Bu işlemler hemen uygulanır."),SettingsKit.Stack(SettingsKit.Buttons(libraryAddFolder,libraryRescan,health,libraryCancelScan),status),below:true);
-  libraryRoots=new ItemsControl();var template=new DataTemplate();var path=new FrameworkElementFactory(typeof(TextBlock));path.SetBinding(TextBlock.TextProperty,new Binding());path.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);path.SetValue(TextBlock.FontSizeProperty,13.0);path.SetValue(MarginProperty,new Thickness(0,0,0,8));template.VisualTree=path;libraryRoots.ItemTemplate=template;
+  libraryRoots=new ItemsControl();System.Windows.Automation.AutomationProperties.SetAutomationId(libraryRoots,"LibraryRoots");
   folders.Row(L.T("Eklenen klasörler"),"",libraryRoots,below:true);
   foreach(var group in SettingsKit.TakeGroups(BuildTagSettings()))content.Children.Add(group);
   RefreshLibraryRoots();UpdateLibraryScanState();return content;
@@ -39,7 +39,24 @@ public partial class MainWindow
   var row=group.Row(L.T("Etiket geçmişi"),"",history);status.Margin=new Thickness(0,3,0,0);row.AddStatus(status);
   var holder=new StackPanel();holder.Children.Add(group);return holder;
  }
- void RefreshLibraryRoots(){if(libraryRoots!=null)libraryRoots.ItemsSource=store.Roots();}
+ void RefreshLibraryRoots(){if(libraryRoots!=null)libraryRoots.ItemsSource=store.Roots().Select(LibraryRootRow).ToList();}
+ // A folder that cannot be reached (disconnected disk, moved folder) is
+ // marked. The check runs off the UI thread, since a missing network drive
+ // can take seconds to answer; nothing is removed or rescanned because of it.
+ FrameworkElement LibraryRootRow(string root)
+ {
+  var row=new StackPanel{Margin=new Thickness(0,0,0,8)};
+  row.Children.Add(new TextBlock{Text=root,TextWrapping=TextWrapping.Wrap,FontSize=13});
+  var missing=new TextBlock{Text="⚠ "+L.T("Bulunamadı: disk bağlı olmayabilir ya da klasör taşınmış olabilir."),TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,2,0,0),Visibility=Visibility.Collapsed,Tag="LibraryRootMissing"};
+  missing.SetResourceReference(TextBlock.ForegroundProperty,"Muted");row.Children.Add(missing);
+  System.Windows.Automation.AutomationProperties.SetName(row,root);
+  _=Task.Run(()=>{try{return System.IO.Directory.Exists(root);}catch{return false;}}).ContinueWith(t=>
+  {
+   bool present=t.Result;missing.Visibility=present?Visibility.Collapsed:Visibility.Visible;
+   System.Windows.Automation.AutomationProperties.SetName(row,present?root:root+" · "+missing.Text.TrimStart('⚠',' '));
+  },TaskScheduler.FromCurrentSynchronizationContext());
+  return row;
+ }
  void UpdateLibraryScanState()
  {
   bool scanning=scanCts!=null;

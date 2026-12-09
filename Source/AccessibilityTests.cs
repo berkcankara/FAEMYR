@@ -174,7 +174,8 @@ public static class AccessibilityTests
    // ---- Windows high contrast ----------------------------------------------
    var darkCanvas=Brush("Canvas");
    Themes.HighContrastOverride=true;Themes.ApplyAppearance();
-   bool system=Brush("Canvas")==SystemColors.WindowColor&&Brush("Surface")==SystemColors.WindowColor&&Brush("Ink")==SystemColors.WindowTextColor&&Brush("Muted")==SystemColors.WindowTextColor&&Brush("Accent")==SystemColors.HighlightColor&&Brush("OnAccent")==SystemColors.HighlightTextColor;
+   // Track rows (plain, alternate, header, selected) sit on the window color, so their text keeps the contrast the user chose.
+   bool system=Brush("Canvas")==SystemColors.WindowColor&&Brush("Surface")==SystemColors.WindowColor&&Brush("AlternateSurface")==SystemColors.WindowColor&&Brush("HeaderSurface")==SystemColors.WindowColor&&Brush("SelectedSurface")==SystemColors.WindowColor&&Brush("GlassSurface")==SystemColors.WindowColor&&Brush("Ink")==SystemColors.WindowTextColor&&Brush("Muted")==SystemColors.WindowTextColor&&Brush("Accent")==SystemColors.HighlightColor&&Brush("OnAccent")==SystemColors.HighlightTextColor;
    bool opaque=Brush("ModuleSidebarSurface").A==255&&Brush("GlassSurface").A==255&&(double)Application.Current.Resources["ListBlurRadius"]==0;
    bool outlines=((Thickness)Application.Current.Resources["ControlOutlineThickness"]).Left==1&&Brush("ControlOutline")==SystemColors.WindowTextColor&&((Thickness)Application.Current.Resources["SelectionOutlineThickness"]).Left==2;
    Check(system&&opaque&&outlines,"High contrast takes every color from Windows, turns off translucency and blur and outlines buttons and selected rows",new{system,opaque,outlines});

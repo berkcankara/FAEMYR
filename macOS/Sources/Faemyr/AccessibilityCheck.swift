@@ -114,15 +114,23 @@ import FaemyrCore
         model.update = nil
         check(!UpdateBadge.label.contains("9") && UpdateBadge.tooltip("9.9.9").contains("9.9.9"), "update badge: the label has no version number; the tooltip has it")
 
-        // All tracks has the page's shuffle Play button too, and it plays exactly the rows the page shows.
-        do {
-            model.navigate("tracks")
-            let (window, host) = host(MainWindowView().environment(model), NSSize(width: 1120, height: 720)); await settle()
+        // All tracks has the page's shuffle Play button too, and it plays exactly the rows the page shows. Its
+        // filter row fits the column: at the minimum window the help button turns into a round "?" instead of
+        // being cut to "F…", and it never reaches past the Play button's right edge.
+        model.navigate("tracks")
+        for sz in [NSSize(width: 1120, height: 720), NSSize(width: 1440, height: 900)] {
+            let (window, host) = host(MainWindowView().environment(model), sz); await settle()
             var found = Found(); walk(host, &found, "all tracks")
-            let f = found.frames[tr("Karışık sırayla oynat")]
+            let play = found.frames[tr("Karışık sırayla oynat")], help = found.frames[tr("Filtre yardımı")]
             let rows = model.trackRows.map(\.path), plays = model.pagePlayTracks().map(\.path)
-            check(f.map { window.frame.contains($0) } == true && !rows.isEmpty && plays == rows,
-                  "All tracks: the shuffle Play button is in the page header and plays the \(rows.count) rows shown")
+            check(play.map { window.frame.contains($0) } == true && !rows.isEmpty && plays == rows,
+                  "All tracks \(Int(sz.width))×\(Int(sz.height)): the shuffle Play button is in the page header and plays the \(rows.count) rows shown")
+            let fits = help.map { h in play.map { h.maxX <= $0.maxX + 1 } ?? false } ?? false
+            // Either the round "?" (44 pt) or the whole "Filtre yardımı" label (over 100 pt); anything between is
+            // a squeezed, cut-off label.
+            let hw = help?.width ?? 0
+            let full = sz.width >= 1440 ? hw > 100 : (abs(hw - 44) < 1 || hw > 100)
+            check(fits && full, "All tracks \(Int(sz.width))×\(Int(sz.height)): the filter row fits (help button \(Int(help?.width ?? 0)) pt wide, ends at \(Int(help?.maxX ?? 0)), Play ends at \(Int(play?.maxX ?? 0)))" + (sz.width >= 1440 ? ", full label at the default size" : ""))
             window.orderOut(nil)
         }
 

@@ -276,10 +276,13 @@ struct CollectionToolbar: View {
                             }
                         }
                     } else if v == "tracks" {
-                        HStack(spacing: 10) {
-                            FPicker(items: Array(smartPresets.indices), label: { smartPresets[$0].name }, selection: Binding(get: { model.smartViewIndex }, set: { model.smartViewIndex = $0; model.refresh() }), height: 44).frame(width: 215)
-                            FPicker(items: Array(ratingFilterChoices.indices), label: { ratingFilterChoices[$0].label }, selection: Binding(get: { model.ratingFilterIndex }, set: { model.ratingFilterIndex = $0; model.refresh() }), height: 44).frame(width: 175)
-                            Button(tr("Filtre yardımı")) { model.alert(TrackQuery.help, title: tr("Faemyr — Filtre yardımı")) }.buttonStyle(FButtonStyle()).frame(height: 44)
+                        // In a narrow window the two boxes narrow first, then the help button becomes a round "?",
+                        // so no control is ever cut off (at 1120×720 "Filtre yardımı" read "F…").
+                        ViewThatFits(in: .horizontal) {
+                            trackFilters(smart: 215, rating: 175, iconHelp: false)
+                            trackFilters(smart: 180, rating: 150, iconHelp: false)
+                            trackFilters(smart: 180, rating: 150, iconHelp: true)
+                            trackFilters(smart: 150, rating: 130, iconHelp: true)
                         }
                     } else if !model.sectionTitle.isEmpty {
                         Text(model.sectionTitle).font(theme.font(18, .semibold))
@@ -305,6 +308,22 @@ struct CollectionToolbar: View {
             .padding(.bottom, 16)
             .padding(.top, v == "artist" ? 0 : 0)
         }
+    }
+    func trackFilters(smart: CGFloat, rating: CGFloat, iconHelp: Bool) -> some View {
+        HStack(spacing: 10) {
+            FPicker(items: Array(smartPresets.indices), label: { smartPresets[$0].name }, selection: Binding(get: { model.smartViewIndex }, set: { model.smartViewIndex = $0; model.refresh() }), height: 44).frame(width: smart)
+            FPicker(items: Array(ratingFilterChoices.indices), label: { ratingFilterChoices[$0].label }, selection: Binding(get: { model.ratingFilterIndex }, set: { model.ratingFilterIndex = $0; model.refresh() }), height: 44).frame(width: rating)
+            Group {
+                if iconHelp {
+                    Button { model.alert(TrackQuery.help, title: tr("Faemyr — Filtre yardımı")) } label: { Text("?").font(theme.font(16, .semibold)).frame(width: 44, height: 44) }
+                        .buttonStyle(FButtonStyle(padding: EdgeInsets())).frame(width: 44, height: 44)
+                } else {
+                    Button(tr("Filtre yardımı")) { model.alert(TrackQuery.help, title: tr("Faemyr — Filtre yardımı")) }.buttonStyle(FButtonStyle()).frame(height: 44)
+                }
+            }
+            .help(tr("Filtre yardımı")).accessibilityLabel(tr("Filtre yardımı"))
+        }
+        .fixedSize()
     }
     func tab(_ title: String, _ key: String) -> some View {
         let active = model.favoritesTab == key

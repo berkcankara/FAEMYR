@@ -10,6 +10,8 @@ public partial class App : Application
   // process/session always belongs to the renamed executable.
   if(AppBrand.ForwardLegacyLaunch(e.Args)){Shutdown(0);return;}
   L.Load();
+  // An update unpacked by the previous version: replace that copy's program files, then open it.
+  if(e.Args.Length>=3&&e.Args[0]==AppUpdater.ApplyArgument&&int.TryParse(e.Args[2],out int updating)){Shutdown(AppUpdater.RunApply(e.Args[1],updating,!e.Args.Contains("--no-relaunch")));return;}
   // Test and benchmark runs never contact lyric services on their own; a test
   // that exercises automatic search clears this flag and injects a mock.
   if(e.Args.Length>0&&(e.Args[0].EndsWith("-test")||e.Args[0]=="--startup-benchmark")&&Environment.GetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE")==null)Environment.SetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE","1");
@@ -66,6 +68,7 @@ public partial class App : Application
   if(e.Args.Length>=2&&e.Args[0]=="--settings-window-test"){try{await SettingsWindowTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"settings-window-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--fullscreen-visualizer-test"){try{await FullscreenVisualizerTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"fullscreen-visualizer-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=3&&e.Args[0]=="--seed-benchmark-library"){try{await BenchmarkLibrary.Seed(e.Args[1],int.Parse(e.Args[2]));Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"seed-error.txt"),ex.ToString());Shutdown(1);}return;}
+  if(e.Args.Length>=2&&e.Args[0]=="--app-update-test"){try{await AppUpdateTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"app-update-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--maintenance-test"){try{await MaintenanceTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"maintenance-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--fullscreen-glass-test"){try{await FullscreenGlassTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"fullscreen-glass-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0]=="--fullscreen-motion-test"){try{await FullscreenMotionTests.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"fullscreen-motion-error.txt"),ex.ToString());Shutdown(1);}return;}

@@ -22,12 +22,14 @@ public partial class MainWindow
   // An accent pill beside the window buttons, shown only when a newer release exists.
   updateBadge=new Button{Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,8,0),Padding=new Thickness(12,4,14,4),VerticalAlignment=VerticalAlignment.Center,FontSize=12.5,FontWeight=FontWeights.SemiBold,Cursor=System.Windows.Input.Cursors.Hand,Template=UpdateBadgeTemplate()};
   updateBadge.SetResourceReference(Control.BackgroundProperty,"Accent");updateBadge.SetResourceReference(Control.ForegroundProperty,"OnAccent");WindowChrome.SetIsHitTestVisibleInChrome(updateBadge,true);
-  updateBadge.Click+=(_,_)=>OpenSettings("maintenance");TopWindowControls.Children.Insert(0,updateBadge);
+  updateBadge.Click+=async (_,_)=>{if(availableUpdate is {} update)await StartUpdate(update);};TopWindowControls.Children.Insert(0,updateBadge);
   Closing+=(_,_)=>maintenanceCancel.Cancel();
   ContentRendered+=async (_,_)=>
   {
    try
    {
+    // A finished update leaves the old program files and the unpacked copy behind.
+    if(!AppBrand.Offline("UPDATE"))_=Task.Run(async ()=>{await Task.Delay(TimeSpan.FromSeconds(30));AppUpdater.CleanUp(AppContext.BaseDirectory);});
     // Well after startup, and never in test or benchmark runs.
     await Task.Delay(TimeSpan.FromSeconds(20),maintenanceCancel.Token);
     if(updatePreferences.AutoCheck&&!AppBrand.Offline("UPDATE")&&DateTimeOffset.Now-updatePreferences.LastCheck>TimeSpan.FromHours(20))await CheckForUpdate(false);
@@ -67,9 +69,54 @@ public partial class MainWindow
   var label=new StackPanel{Orientation=Orientation.Horizontal};
   label.Children.Add(new TextBlock{Text="",FontFamily=new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),FontWeight=FontWeights.Normal,FontSize=13,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,1,7,0)});
   label.Children.Add(new TextBlock{Text=L.T("Güncelleme mevcut"),VerticalAlignment=VerticalAlignment.Center});
-  updateBadge.Content=label;updateBadge.ToolTip=L.T($"Faemyr {update.Version.ToString(3)} hazır · ayrıntılar için tıkla");
+  if(updateProgress!=null){label.Children.RemoveAt(1);label.Children.Add(new TextBlock{Text=updateProgress,VerticalAlignment=VerticalAlignment.Center});}
+  updateBadge.Content=label;updateBadge.IsEnabled=updateProgress==null;
+  if(updateProgress==null)updateBadge.ToolTip=AppUpdater.For(update,AppContext.BaseDirectory)==AppUpdater.Method.Page?L.T($"Faemyr {update.Version.ToString(3)} hazır · indirme sayfasını açmak için tıkla"):L.T($"Faemyr {update.Version.ToString(3)} hazır · güncellemek için tıkla");
   System.Windows.Automation.AutomationProperties.SetName(updateBadge,L.T($"Güncelleme mevcut: Faemyr {update.Version.ToString(3)}"));
  }
+ // Set while an update downloads; shown on the badge and in Settings.
+ string? updateProgress;
+ // Tests answer the question and catch the process that would start.
+ internal static Func<Window,string,bool>? ConfirmUpdate{get;set;}
+ internal static Action<ProcessStartInfo>? LaunchUpdate{get;set;}
+ // One click from the badge or Settings: ask once, download and check the new
+ // version, then hand over to the setup or the unpacked copy and close.
+ async Task<string?> StartUpdate(UpdateInfo update)
+ {
+  if(updateProgress!=null)return null;
+  var method=AppUpdater.For(update,AppContext.BaseDirectory);
+  if(method==AppUpdater.Method.Page){OpenLink(update.PageUrl);return null;}
+  Window owner=settingsWindow is {IsVisible:true} open?open:this;
+  string question=L.F("Faemyr {0} indirilip kurulsun mu?",update.Version.ToString(3))+"\n\n"+L.T("İndirme bitince Faemyr kısa bir süre kapanıp yeniden açılır. Kütüphanen, favorilerin, çalma listelerin ve ayarların korunur.");
+  bool yes=ConfirmUpdate?.Invoke(owner,question)??MessageBox.Show(owner,question,"Faemyr",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
+  if(!yes)return null;
+  void Show(string text){updateProgress=text;ShowUpdateBadge();maintenanceStatus?.Invoke(text);}
+  try
+  {
+   Show(L.T("İndiriliyor")+" · 0 %");
+   var progress=new Progress<double>(p=>Show(L.T("İndiriliyor")+$" · {p*100:0} %"));
+   ProcessStartInfo start;
+   if(method==AppUpdater.Method.Setup)start=AppUpdater.SetupStart(await UpdateChecker.DownloadAsync(update,progress,maintenanceCancel.Token));
+   else
+   {
+    string zip=await UpdateChecker.DownloadPortableAsync(update,progress,maintenanceCancel.Token);
+    Show(L.T("Hazırlanıyor…"));
+    string unpacked=await Task.Run(()=>AppUpdater.Unpack(zip,update.Version),maintenanceCancel.Token);
+    start=AppUpdater.PortableStart(unpacked,AppContext.BaseDirectory,Environment.ProcessId);
+   }
+   Show(L.T("Kuruluyor…"));
+   if(LaunchUpdate is {} launch)launch(start);else Process.Start(start);
+   settingsWindow?.Close();Close();
+   return L.T("Kuruluyor…");
+  }
+  catch(OperationCanceledException){updateProgress=null;ShowUpdateBadge();return null;}
+  catch(Exception ex)when(ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+  {
+   ErrorLog.Write("Update download",ex);updateProgress=null;ShowUpdateBadge();
+   string message=L.T("Güncelleme indirilemedi: ")+ex.Message;maintenanceStatus?.Invoke(message);return message;
+  }
+ }
+ Action<string>? maintenanceStatus;
  static ControlTemplate UpdateBadgeTemplate()
  {
   var border=new FrameworkElementFactory(typeof(Border),"Pill");
@@ -108,22 +155,8 @@ public partial class MainWindow
   check.Click+=async (_,_)=>{check.IsEnabled=false;updateStatus.Text=L.T("Kontrol ediliyor…");updateStatus.Text=await CheckForUpdate(true);check.IsEnabled=true;refresh();};
   page.Click+=(_,_)=>OpenLink(availableUpdate?.PageUrl??UpdateChecker.ReleasesPage);
   skip.Click+=(_,_)=>{if(availableUpdate==null)return;updatePreferences.Skipped=availableUpdate.Version.ToString(3);SaveUpdatePreferences();availableUpdate=null;ShowUpdateBadge();refresh();};
-  install.Click+=async (_,_)=>
-  {
-   if(availableUpdate is not {} update)return;
-   if(!UpdateChecker.InstalledWithSetup){OpenLink(update.PageUrl);return;}
-   install.IsEnabled=false;var progress=new Progress<double>(p=>updateStatus.Text=L.T("İndiriliyor")+$" · {p*100:0} %");
-   try
-   {
-    string setup=await UpdateChecker.DownloadAsync(update,progress,maintenanceCancel.Token);
-    updateStatus.Text=L.T("İndirildi ve doğrulandı (SHA-256).");
-    if(MessageBox.Show(owner,L.T($"Faemyr {update.Version.ToString(3)} kurulumu hazır ve doğrulandı. Faemyr kapanıp kurulum açılacak; kütüphanen ve ayarların korunur. Devam edilsin mi?"),"Faemyr",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes){install.IsEnabled=true;return;}
-    Process.Start(new ProcessStartInfo(setup){UseShellExecute=true});settingsWindow?.Close();Close();
-   }
-   catch(OperationCanceledException){}
-   catch(Exception ex)when(ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-   {ErrorLog.Write("Update download",ex);updateStatus.Text=L.T("Kurulum indirilemedi: ")+ex.Message;install.IsEnabled=true;}
-  };
+  maintenanceStatus=text=>{updateStatus.Text=text;install.IsEnabled=updateProgress==null;};
+  install.Click+=async (_,_)=>{if(availableUpdate is {} update)await StartUpdate(update);};
   // Backups.
   string backupDetails=L.T($"Arşiv veritabanı (puanlar ve çalma sayıları dahil), favoriler, çalma listeleri, dinleme geçmişi, kuyruk ve ayarlar her gün sıkıştırılarak yedeklenir; son {DataBackup.Keep} yedek tutulur. Kapaklar, sözler ve dalga formları yeniden oluşturulabildiği için yedeklenmez.");
   var list=new ListBox{Height=170,Margin=new Thickness(0,0,0,12)};list.SetResourceReference(Control.BackgroundProperty,"ControlSurface");System.Windows.Automation.AutomationProperties.SetName(list,L.T("Yedekler"));
@@ -161,7 +194,7 @@ public partial class MainWindow
   void Refresh()
   {
    var update=availableUpdate;install.Visibility=page.Visibility=skip.Visibility=Visible(update!=null);
-   if(update!=null){install.Content=UpdateChecker.InstalledWithSetup?L.T($"Faemyr {update.Version.ToString(3)} indir ve kur"):L.T("İndirme sayfasını aç");if(string.IsNullOrEmpty(updateStatus.Text))updateStatus.Text=L.T($"Faemyr {update.Version.ToString(3)} yayımlandı.");}
+   if(update!=null){install.Content=AppUpdater.For(update,AppContext.BaseDirectory)==AppUpdater.Method.Page?L.T("İndirme sayfasını aç"):L.F("Faemyr {0} sürümüne güncelle",update.Version.ToString(3));if(string.IsNullOrEmpty(updateStatus.Text))updateStatus.Text=L.T($"Faemyr {update.Version.ToString(3)} yayımlandı.");}
    else if(string.IsNullOrEmpty(updateStatus.Text)&&updatePreferences.LastCheck!=default)updateStatus.Text=L.T($"Son kontrol: {updatePreferences.LastCheck.LocalDateTime:g} · Faemyr {AppBrand.Version}");
    object? selected=(list.SelectedItem as ListBoxItem)?.Tag;list.Items.Clear();
    foreach(var b in DataBackup.List())

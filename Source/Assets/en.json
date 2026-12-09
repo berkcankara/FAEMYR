@@ -1264,5 +1264,13 @@
   "Bulunamadı: disk bağlı olmayabilir ya da klasör taşınmış olabilir.": "Not found: the disk may be disconnected or the folder moved.",
   "Güncelleme mevcut": "Update available",
   "Güncelleme mevcut: Faemyr ": "Update available: Faemyr ",
-  " hazır · ayrıntılar için tıkla": " is ready · click for details"
+  " hazır · ayrıntılar için tıkla": " is ready · click for details",
+  "Faemyr {0} indirilip kurulsun mu?": "Download and install Faemyr {0} now?",
+  "İndirme bitince Faemyr kısa bir süre kapanıp yeniden açılır. Kütüphanen, favorilerin, çalma listelerin ve ayarların korunur.": "When the download is done, Faemyr closes for a moment and opens again. Your library, favorites, playlists and settings are kept.",
+  " hazır · güncellemek için tıkla": " is ready · click to update",
+  " hazır · indirme sayfasını açmak için tıkla": " is ready · click to open the download page",
+  "Kuruluyor…": "Installing…",
+  "Güncelleme indirilemedi: ": "The update could not be downloaded: ",
+  "Faemyr {0} sürümüne güncelle": "Update to Faemyr {0}",
+  "Güncelleme tamamlanamadı; Faemyr'in önceki sürümü olduğu gibi duruyor. Ayrıntılar hata günlüğünde.": "The update could not be completed; the previous version of Faemyr is unchanged. Details are in the error log."
 }

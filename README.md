@@ -1,6 +1,6 @@
 # Faemyr — Local Music Player
 
-Faemyr is a customizable, local-first music player for Windows, combining high-resolution audio with a modern modular interface and a personal music library. Current version: **1.0.1**.
+Faemyr is a customizable, local-first music player for Windows, combining high-resolution audio with a modern modular interface and a personal music library. Current version: **1.0.2**.
 
 Faemyr plays the music files on your computer. Library scanning, artwork, statistics and audio visualization work locally. Optional online lyrics, artist photographs, Wikipedia summaries, cover search, ListenBrainz scrobbling and the update check require an internet connection; each can be left off. The interface is available in English and Turkish. 
 
@@ -25,7 +25,7 @@ Friendly Note: Since none of my friends helped me on trying it on the developmen
 - Fullscreen player with a classic or glass style, resizable mini player, track notifications, keyboard media keys, and Windows taskbar/media controls.
 - Modular interface with customizable themes, accent colors, artwork backgrounds, translucent panels and a pure-black OLED theme.
 - A searchable settings window, screen reader names, keyboard navigation and Windows high contrast support.
-- Settings → Maintenance: update check, daily backups with restore, a diagnostics package and an error log.
+- Settings → Maintenance: update check with one-click, checksum-verified updates (setup and portable), daily backups with restore, a diagnostics package and an error log.
 
 ## Screenshots and feature demos
 

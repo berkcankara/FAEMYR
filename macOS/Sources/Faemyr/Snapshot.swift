@@ -22,6 +22,8 @@ import FaemyrCore
         if view == "verify-handover" { AudioEngine.renderOfflineForTests = true }
         let model = AppModel()
         if view == "verify-handover" { Task { @MainActor in await HandoverCheck.run(model) }; app.run(); return true }
+        if view == "verify-fullscreen-frame" { Task { @MainActor in await FullscreenFrameCheck.run(model) }; app.run(); return true }
+        if view == "verify-watch" { Task { @MainActor in await WatchCheck.run(model) }; app.run(); return true }
         if view == "verify-settings" {
             // Every catalog row must have a control (an empty one for information rows).
             let controls = SettingControls(model: model, draft: EqualizerDraft(model))

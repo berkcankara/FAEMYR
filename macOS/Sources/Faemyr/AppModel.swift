@@ -1024,8 +1024,8 @@ final class AppModel {
     }
     func removeRoot(_ path: String) {
         store?.removeRoot(path); roots = store?.roots() ?? []; ErrorLog.musicRoots = roots
-        let prefix = path.hasSuffix("/") ? path : path + "/"
-        let gone = library.filter { $0.audioPath.hasPrefix(prefix) }
+        let prefixes = Set([path, Self.realPath(path)]).map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        let gone = library.filter { t in prefixes.contains { t.audioPath.hasPrefix($0) } }
         store?.deleteMany(gone.map(\.path))
         let goneSet = Set(gone.map(\.path)); library.removeAll { goneSet.contains($0.path) }
         startWatching(); refresh()
@@ -1056,6 +1056,15 @@ final class AppModel {
         await task.value
         scanning = false; scanTask = nil
         refresh()
+        // A folder change seen while this scan ran may have landed after its walk: look once more.
+        // A scan the user stopped is not restarted.
+        if rescanAfterScan { rescanAfterScan = false; if !task.isCancelled { await scan(roots, quiet: true) } }
+    }
+    @ObservationIgnored var rescanAfterScan = false
+    /// The folder watcher's debounced signal. During a scan the change is remembered, never dropped.
+    func foldersChanged() {
+        if scanning { rescanAfterScan = true; return }
+        Task { await scan(roots, quiet: true) }
     }
 
     func performScan(_ scanRoots: [String], force: Bool, quiet: Bool) async {
@@ -1133,12 +1142,22 @@ final class AppModel {
         if !changed.isEmpty { store.saveMany(changed); favorites.migrateAlbumEditions(library) }
     }
 
+    /// The path with every symlink resolved, as the file walk reports it (Foundation's resolvingSymlinksInPath
+    /// keeps /var and /tmp instead of /private/…; realpath does not).
+    nonisolated static func realPath(_ path: String) -> String {
+        guard let r = realpath(path, nil) else { return path }
+        defer { free(r) }
+        return String(cString: r)
+    }
     /// LibrarySync: drop tracks whose files were deleted under a scanned, still-mounted root.
     func reconcile(_ scanRoots: [String], present: Set<String>, added: [Track] = []) {
         var gone: [Track] = []
+        // The walk reports resolved paths (a root reached through a symlink, such as /var → /private/var, comes
+        // back under its real location), so both spellings of each root count.
+        let prefixes = Set(scanRoots.flatMap { [$0, Self.realPath($0)] }).map { $0.hasSuffix("/") ? $0 : $0 + "/" }
         for t in library {
             let path = t.audioPath
-            guard scanRoots.contains(where: { path.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }) else { continue }
+            guard prefixes.contains(where: { path.hasPrefix($0) }) else { continue }
             if present.contains(path.lowercased()) || path.fileExists { continue }
             if path.hasPrefix("/Volumes/") { let vol = "/Volumes/" + (path.dropFirst(9).split(separator: "/").first ?? ""); if !vol.fileExists { continue } }
             gone.append(t)
@@ -1156,7 +1175,7 @@ final class AppModel {
         watcher?.stop()
         guard !roots.isEmpty else { watcher = nil; return }
         watcher = FolderWatcher(paths: roots) { [weak self] in
-            Task { @MainActor in guard let self, !self.scanning else { return }; await self.scan(self.roots, quiet: true) }
+            Task { @MainActor in self?.foldersChanged() }
         }
     }
 

@@ -173,8 +173,52 @@ struct FullscreenPlayer: View {
         .onAppear { installKeys() }
         .onDisappear { if let keys { NSEvent.removeMonitor(keys) }; keys = nil }
         .onChange(of: (model.now ?? model.inspected)?.path) { if model.ui.fullscreenVisualizer { showTitle() } }
-        .onAppear { if let w = NSApp.keyWindow, !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) } }
-        .onDisappear { if let w = NSApp.windows.first(where: { $0.styleMask.contains(.fullScreen) && $0.identifier?.rawValue != "mini" }) { w.toggleFullScreen(nil) } }
+        .onAppear { FullscreenWindowState.enter(model) }
+        .onDisappear { FullscreenWindowState.leave() }
+    }
+}
+
+/// The main window around the fullscreen player. Windows returns the window to its previous state and size when
+/// fullscreen ends, so here: native fullscreen is entered only if the window was not already in it and left only
+/// then; leaving it another way (Esc, the green button, ⌃⌘F) closes the player too; and the frame from before
+/// fullscreen is put back whenever the window leaves native fullscreen (a zoomed window comes back zoomed, a
+/// normal one at its own size).
+@MainActor enum FullscreenWindowState {
+    private static weak var window: NSWindow?
+    private static weak var model: AppModel?
+    private(set) static var enteredByPlayer = false
+    private static var saved: [ObjectIdentifier: NSRect] = [:]
+    private static var watched = Set<ObjectIdentifier>()
+
+    static func enter(_ m: AppModel) {
+        model = m
+        guard let w = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        watch(w); window = w
+        enteredByPlayer = !w.styleMask.contains(.fullScreen)
+        if enteredByPlayer { w.toggleFullScreen(nil) }
+    }
+    static func leave() {
+        let ours = enteredByPlayer; enteredByPlayer = false
+        guard ours, let w = window, w.styleMask.contains(.fullScreen) else { return }
+        w.toggleFullScreen(nil)
+    }
+    /// Called for the main window as soon as it exists, so the green button is covered too.
+    static func watch(_ w: NSWindow) {
+        let id = ObjectIdentifier(w)
+        guard watched.insert(id).inserted else { return }
+        let nc = NotificationCenter.default
+        _ = nc.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated { saved[id] = w.frame }
+        }
+        _ = nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let frame = saved.removeValue(forKey: id), w.frame != frame { w.setFrame(frame, display: true) }
+                if w === window, enteredByPlayer { enteredByPlayer = false; model?.fullscreen = false }
+            }
+        }
+        _ = nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+            MainActor.assumeIsolated { watched.remove(id); saved[id] = nil }
+        }
     }
 }
 
@@ -385,8 +429,8 @@ final class AuraMotion {
             panel.minSize = NSSize(width: 350, height: 190); panel.title = "Faemyr — " + tr("Mini oynatıcı")
             panel.isFloatingPanel = false; panel.hidesOnDeactivate = false; panel.delegate = self
             panel.contentView = NSHostingView(rootView: MiniPlayerView().environment(model).environment(\.theme, model.theme))
-            panel.setFrameAutosaveName("FaemyrMini")
-            if !panel.setFrameUsingName("FaemyrMini") { panel.center() }
+            if !Snapshot.running { panel.setFrameAutosaveName("FaemyrMini") }
+            if Snapshot.running || !panel.setFrameUsingName("FaemyrMini") { panel.center() }
             window = panel
         }
         window?.makeKeyAndOrderFront(nil); model.showMiniPlayer = true

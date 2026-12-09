@@ -380,7 +380,9 @@ struct WindowConfigurator: NSViewRepresentable {
             w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
             w.styleMask.insert(.fullSizeContentView)
             w.isMovableByWindowBackground = false
-            w.setFrameAutosaveName("FaemyrMain")
+            // Check runs never touch the saved window frame in the real preferences.
+            if !Snapshot.running { w.setFrameAutosaveName("FaemyrMain") }
+            MainActor.assumeIsolated { FullscreenWindowState.watch(w) }
             layoutButtons()
             for n in [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification, NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification] {
                 observers.append(NotificationCenter.default.addObserver(forName: n, object: w, queue: .main) { [weak self] _ in self?.layoutButtons() })

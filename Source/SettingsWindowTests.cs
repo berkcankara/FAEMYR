@@ -69,6 +69,13 @@ public static class SettingsWindowTests
    search.Text="ASIO Native";Check(Shown()=="audio"&&audioPage.Advanced!.Expanded,"Search opens Advanced when a match is inside it",new{shown=Shown()});
    search.Text="qqqzzz";var none=Nodes(dialog).OfType<TextBlock>().FirstOrDefault(t=>t.Text.Contains("qqqzzz"));Check(Shown()==""&&none is {Visibility:Visibility.Visible},"Search says when nothing matches");
    search.Text="";Check(Shown()=="accounts"&&!audioPage.Advanced!.Expanded&&pages.SelectMany(p=>p.AllGroups).All(g=>g.Visibility==Visibility.Visible),"Clearing the search restores the category and closed Advanced parts",new{shown=Shown()});
+   // A music folder that cannot be reached is marked, a present one is not.
+   string presentRoot=Path.Combine(directory,"Present Music"),missingRoot=Path.Combine(directory,"Disconnected Music");Directory.CreateDirectory(presentRoot);
+   var libraryStore=Field<LibraryStore>(window,"store");libraryStore.AddRoot(presentRoot);libraryStore.AddRoot(missingRoot);
+   Field<Window?>(window,"settingsWindow")?.Close();Call(window,"OpenSettings","library");var libraryDialog=Field<Window?>(window,"settingsWindow");
+   bool Marked(string root)=>Nodes(libraryDialog!).OfType<ItemsControl>().Where(c=>AutomationProperties.GetAutomationId(c)=="LibraryRoots").SelectMany(c=>c.Items.OfType<StackPanel>()).Where(p=>p.Children.OfType<TextBlock>().FirstOrDefault()?.Text==root).SelectMany(p=>p.Children.OfType<TextBlock>()).Any(t=>(t.Tag as string)=="LibraryRootMissing"&&t.Visibility==Visibility.Visible);
+   for(int i=0;i<100&&!Marked(missingRoot);i++)await Task.Delay(20);
+   Check(libraryDialog!=null&&Marked(missingRoot)&&!Marked(presentRoot)&&Directory.Exists(presentRoot)&&libraryStore.Roots().Contains(missingRoot),"Settings marks a music folder that cannot be reached, and keeps it in the library");
    Check(!Field<AudioEngine>(window,"audio").DeviceStarted,"Settings window tests never open audio output");
    dialog=Field<Window?>(window,"settingsWindow");Exception? closing=null;try{window.Close();}catch(Exception ex){closing=ex;}window=null;
    Check(closing==null&&!dialog!.IsVisible&&!Application.Current.Windows.OfType<Window>().Any(w=>w.Title=="Faemyr — Ayarlar"),"Closing the player with settings open closes both without errors",new{closing=closing?.Message});

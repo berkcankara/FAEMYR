@@ -107,8 +107,22 @@ public partial class MainWindow : Window
  {
   var ui=InterfaceSettings.Current;double width=MainContent.ActualWidth+MainContent.Margin.Left+MainContent.Margin.Right,cover=Math.Clamp(width*.32,206,ui.CoverMaximum);double padding=AlbumHero.Padding.Top+AlbumHero.Padding.Bottom;AlbumCoverBox.Width=AlbumCoverBox.Height=cover;AlbumHero.MinHeight=cover+padding;AlbumCoverColumn.Width=new GridLength(cover+12);
   // Keep album actions below the text when the extra favorite button would squeeze it.
-  bool compact=view=="album"&&width<850;
-  double reserve=compact?(ui.AlbumActionHeight*(ui.ShowAlbumQuality?2:1)+(ui.ShowAlbumQuality?10:0)+16):0;double heroHeight=compact?Math.Max(cover,Math.Max(286,150+reserve)):cover;AlbumHero.MinHeight=heroHeight+padding;
+  // A playlist moves its tools below the title once the title would get less
+  // than 160 px beside them (the narrowest windows).
+  bool compactPlaylist=false;
+  if(view=="playlist"&&AlbumHero.ActualWidth>0)
+  {
+   HeroTools.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+   double tools=HeroTools.DesiredSize.Width-HeroTools.Margin.Left-HeroTools.Margin.Right+20;
+   double beside=AlbumHero.ActualWidth-AlbumHero.Padding.Left-AlbumHero.Padding.Right-(cover+12)-22-tools;
+   compactPlaylist=beside<160;
+  }
+  bool compact=view=="album"&&width<850||compactPlaylist;
+  bool badge=view=="album"&&ui.ShowAlbumQuality;
+  // Above the actions sits the quality badge (album) or the playlist tools.
+  bool upperRow=badge||compactPlaylist;
+  double reserve=compact?(ui.AlbumActionHeight*(upperRow?2:1)+(upperRow?10:0)+16):0;double heroHeight=compact?Math.Max(cover,Math.Max(286,150+reserve)):cover;AlbumHero.MinHeight=heroHeight+padding;
+  PlaylistTools.VerticalAlignment=compactPlaylist?VerticalAlignment.Bottom:VerticalAlignment.Top;PlaylistTools.Margin=compactPlaylist?new Thickness(0,0,0,ui.AlbumActionHeight+10):new Thickness(0);
   AlbumCoverBox.VerticalAlignment=compact?VerticalAlignment.Center:VerticalAlignment.Bottom;
   Grid.SetColumn(HeroTools,compact?1:2);HeroTools.Margin=new Thickness(compact?22:20,0,0,0);
   HeroText.Margin=new Thickness(22,0,0,reserve);HeroText.Height=heroHeight-reserve;

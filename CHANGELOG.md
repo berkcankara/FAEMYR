@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
+- Faemyr for Windows leaves the 0.x numbering. It builds on 0.10.55 with the fixes below; data from earlier versions is used as is.
 - The update check now lists the repository's recent releases and offers the newest final release that has a Windows setup on the project's own GitHub downloads. Before, it read only the release marked "Latest", so a macOS release published that way would have been announced on Windows without a setup to install. macOS-only releases, pre-releases, drafts, unrecognised tags and setups on other hosts are skipped. `--maintenance-test` covers these cases.
+- English counts of one are now singular: "1 track", "1 album", "1 channel", "1 track was skipped" instead of "1 tracks" and "1 channels". Only the word right after the number changes; album, artist and playlist names are never rewritten. The album card tooltip's track count is now translated too. `--localization-test` covers this.
+- At the narrowest window sizes a playlist page moves its buttons below the title, as album pages already did. At 1120 px the title had about 60 px and disappeared; it now keeps about 240 px. `--playlist-cover-test` measures the header at 1120, 1280 and 1440 px.
+- Settings → Music library marks a music folder that cannot be reached ("Not found: the disk may be disconnected or the folder moved."). The check runs in the background, so a missing network drive cannot freeze the window, and the folder stays in the library. `--settings-window-test` covers this.
+- `--accessibility-test` now also checks that under Windows high contrast the alternate, header and selected track rows use the system window color, so row text keeps the contrast the user chose.
 
 ## 0.10.55
 

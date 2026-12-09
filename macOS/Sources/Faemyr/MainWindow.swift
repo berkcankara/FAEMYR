@@ -191,26 +191,6 @@ struct ToolbarIconStyle: ButtonStyle {
     }
 }
 
-/// The macOS port is still in development: a small, always-visible note above Settings.
-struct PreviewNotice: View {
-    @Environment(\.theme) var theme
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "hammer").font(.system(size: 11, weight: .medium)).foregroundStyle(theme.accent).padding(.top, 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tr("macOS önizleme")).font(theme.font(11, .semibold)).foregroundStyle(theme.ink)
-                Text(tr("Geliştirme aşamasında")).font(theme.font(10)).foregroundStyle(theme.muted)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: theme.buttonRadius, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
-        .help(tr("Faemyr'ın macOS sürümü hâlâ geliştirme aşamasında. Bazı özellikler eksik olabilir veya beklenmedik davranabilir."))
-        // One element for VoiceOver: "macOS preview, In development".
-        .accessibilityElement(children: .ignore).accessibilityLabel(tr("macOS önizleme")).accessibilityValue(tr("Geliştirme aşamasında"))
-    }
-}
-
 extension Notification.Name {
     static let faemyrFocusSearch = Notification.Name("faemyr.focusSearch")
     static let faemyrCyclePane = Notification.Name("faemyr.cyclePane")
@@ -277,15 +257,8 @@ struct Sidebar: View {
     }
     var body: some View {
         let side = ((theme.ui.sidebarWidth - 156) / 2).clamped(12, 22)
-        // The preview notice is macOS-only: it shows when the whole rail fits above it; on a short window
-        // (720 pt, the minimum) it steps aside rather than cutting "Statistics" off under it (walkthrough).
+        // The whole rail when it fits; on a short window it scrolls above Settings.
         ViewThatFits(in: .vertical) {
-            VStack(alignment: .leading, spacing: 0) {
-                rail
-                Spacer(minLength: 0)
-                PreviewNotice().padding(.bottom, 10)
-                settingsButton
-            }
             VStack(alignment: .leading, spacing: 0) {
                 rail
                 Spacer(minLength: 0)

@@ -1,10 +1,12 @@
-# Faemyr 0.10.55 for macOS (preview)
+# Faemyr 1.0.0 for macOS
 
-This is a preview of the macOS version. It brings the Mac up to Faemyr 0.10.55 for Windows. It runs on **Apple silicon only** (M1 or newer) with macOS 14 Sonoma or newer. The app is **not notarized by Apple**, so macOS asks for confirmation the first time it is opened (see Downloads). Your library and settings from 0.10.54 are kept.
+The first release of Faemyr for macOS that is no longer a preview, alongside Faemyr 1.0.0 for Windows. It runs on **Apple silicon only** (M1 or newer) with macOS 14 Sonoma or newer. The app is **not notarized by Apple**, so macOS asks for confirmation the first time it is opened (see Downloads). Your library and settings from the 0.10.54 preview are kept.
+
+From 1.0.0 the update check offers only final macOS releases; preview builds are no longer offered.
 
 ## New
 
-- **Album and playlist pages, Windows 0.10.55 design.**
+- **Album and playlist pages with the Windows design.**
   - Pages share one header, with a Play button that shuffles the page's tracks into the queue.
   - The format box is a glass pill with a metal rim by resolution: bronze up to 16-bit/48 kHz, silver above that, gold from 24-bit/192 kHz and for DSD.
   - The page buttons are smaller and round, and the check boxes are new.
@@ -43,6 +45,10 @@ This is a preview of the macOS version. It brings the Mac up to Faemyr 0.10.55 f
 - A whole album folder moved into a music folder, or moved between folders inside one, appears in the library within a few seconds without a rescan. App-only tag changes follow the moved files.
 - Leaving fullscreen puts the window back as it was: at its own size, or zoomed if it was zoomed. A window that was already in full screen stays there when the fullscreen player closes.
 - Restoring a backup checks the archive before anything is extracted, then checks again what was extracted. A backup made on Windows restores only its settings that do not depend on file paths; your Mac library is never replaced by it.
+- At the smallest window size (1120×720) every sidebar page stays visible, and a playlist page keeps its title and Play button: the buttons move below the title, and Play becomes a round button if needed.
+- A music folder that is not available, for example on a disconnected disk, is marked in Settings → Music library.
+- The smart playlist window is tall enough to show Filter examples, and a rule you wrote yourself no longer shows a preset name.
+- The preview notice is gone from the sidebar, the About window and Settings.
 
 ## Fixed
 
@@ -51,6 +57,9 @@ This is a preview of the macOS version. It brings the Mac up to Faemyr 0.10.55 f
 - Pressing Esc or the green button in the fullscreen player now closes the player as well. Before, the player stayed open in a normal window.
 - A folder change that happened during a library scan was dropped; now it is scanned right after.
 - Tracks in a music folder reached through a symbolic link are now removed when their files are deleted or the folder is removed from the library.
+- With Increase Contrast on, every second row of a track list turned solid black (light theme) or solid white (dark themes) and hid its text.
+- English: counts of one read "1 album", "1 track", "1 folder" and "1 channel", the Duration column header fits, and the last Turkish labels in Settings are translated.
+- Browse: inside a genre, year or composer, the line under the title counts that selection, not the whole library.
 
 ## Not tested on real hardware
 
@@ -66,9 +75,9 @@ Not in the macOS version yet: DoP and native DSD output, ASIO (Windows only), La
 
 ## Downloads
 
-- `Faemyr-macOS-arm64-0.10.55.zip`: the app, for Apple silicon Macs.
+- `Faemyr-macOS-arm64-1.0.0.zip`: the app, for Apple silicon Macs.
 - `SHA256SUMS.txt`: checksums. Check the download with `shasum -a 256 -c SHA256SUMS.txt` in the download folder.
 
 To install, unzip, move **Faemyr.app** to Applications, then right-click it and choose **Open**. Confirm once; this is needed because the app is not notarized. Your data stays in `~/Library/Application Support/Faemyr`. Back it up before updating if you want to be safe.
 
-This is a pre-release. The Windows release stays the latest version on the Releases page.
+The Windows 1.0.0 release stays marked as the latest release on the Releases page, so Windows copies are not offered this Mac-only download.

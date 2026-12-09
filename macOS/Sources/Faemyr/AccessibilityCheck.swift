@@ -93,18 +93,17 @@ import FaemyrCore
             check(found.buttons > 5 && found.unnamed.isEmpty, "VoiceOver: every button has a name — fullscreen with visualizer (\(found.buttons) buttons)" + (found.unnamed.isEmpty ? "" : ":\n    " + found.unnamed.joined(separator: "\n    ")))
             window.orderOut(nil)
         }
-        // The sidebar at the minimum window size (1120×720): every rail button sits fully above Settings and
-        // the macOS preview notice, instead of being cut off under it (walkthrough: "Statistics" half hidden).
+        // The sidebar at the minimum window size (1120×720) and the default height: every page button sits
+        // fully above Settings (walkthrough: "Statistics" was half hidden at 720 pt).
         for height in [720.0, 900.0] {
             let sz = NSSize(width: 1120, height: height)
             model.navigate("albums")
             let (window, host) = host(MainWindowView().environment(model), sz); await settle()
             var found = Found(); walk(host, &found, "sidebar")
             let rail = ["Albümler", "Sanatçılar", "Tüm parçalar", "Favoriler", "Çalma listeleri", "Çalma kuyruğu", "Göz at", "İstatistikler"].map { tr($0) }
-            let floor = max(found.frames[tr("Ayarlar")]?.maxY ?? .infinity, found.frames[tr("macOS önizleme")]?.maxY ?? -.infinity)
+            let floor = found.frames[tr("Ayarlar")]?.maxY ?? .infinity
             let hidden = rail.filter { n in guard let f = found.frames[n] else { return true }; return f.minY < floor + 4 || !window.frame.contains(f) }
-            let notice = found.frames[tr("macOS önizleme")] != nil
-            check(hidden.isEmpty && (height < 800 || notice), "sidebar at 1120×\(Int(height)): every page button visible\(notice ? ", preview notice below them" : ", preview notice stepped aside")" + (hidden.isEmpty ? "" : " — cut off: " + hidden.joined(separator: ", ")))
+            check(hidden.isEmpty, "sidebar at 1120×\(Int(height)): every page button visible above Settings" + (hidden.isEmpty ? "" : " — cut off: " + hidden.joined(separator: ", ")))
             window.orderOut(nil)
         }
         // The smart playlist editor at its window size shows every control unscrolled (walkthrough: "Filter

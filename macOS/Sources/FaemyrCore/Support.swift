@@ -33,7 +33,7 @@ public enum Paths {
 /// Offline switches used by the Windows tests (FAEMYR_LYRICS_OFFLINE=1 etc.).
 public enum AppBrand {
     public static let name = "Faemyr"
-    public static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.10.54" }
+    public static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0" }
     public static func offline(_ feature: String) -> Bool {
         let env = ProcessInfo.processInfo.environment
         return (env["FAEMYR_\(feature)_OFFLINE"] ?? env["LYRA_\(feature)_OFFLINE"]) == "1"

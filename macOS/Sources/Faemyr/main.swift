@@ -49,7 +49,7 @@ struct FaemyrApp: App {
             CommandGroup(replacing: .appInfo) {
                 Button(tr("Faemyr Hakkında")) {
                     NSApp.orderFrontStandardAboutPanel(options: [
-                        .applicationVersion: AppBrand.version + " · " + tr("macOS önizleme"),
+                        .applicationVersion: AppBrand.version,
                         .credits: LicenceText.aboutCredits()
                     ])
                 }

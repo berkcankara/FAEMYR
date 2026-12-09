@@ -1,8 +1,8 @@
 # Faemyr · macOS
 
-> **Preview — in development.** The macOS version is still being built. Most features of the Windows
-> release work, but some are missing (DoP output, appearance profiles) and others may behave
-> unexpectedly. Please report problems on GitHub.
+> A few Windows features are not on the Mac yet: DoP and native DSD output, ASIO (Windows only),
+> Last.fm, tag writing for formats other than FLAC, and appearance profiles. Please report problems
+> on GitHub.
 
 Native SwiftUI / Core Audio port of the Windows (WPF) build in `Source/`. The interface follows
 `MainWindow.xaml` and `App.xaml` (same layout metrics, themes, colour roles, SVG icons and the

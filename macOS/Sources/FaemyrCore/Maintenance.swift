@@ -115,8 +115,13 @@ public enum UpdateChecker {
     public static var listURL: URL { URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=30")! }
     public static var releasesPage: String { "https://github.com/\(repository)/releases" }
     public static let userAgent = "Faemyr-update-check"
-    /// The macOS port is a preview: preview builds are offered preview releases; a final build would not be.
-    public static var currentIsPreview: Bool { (Bundle.main.object(forInfoDictionaryKey: "FaemyrPreview") as? Bool) ?? true }
+    /// Final builds (FaemyrPreview false, from 1.0.0) are offered final releases only, as on Windows; a preview build
+    /// would also take pre-releases.
+    public static var currentIsPreview: Bool { (Bundle.main.object(forInfoDictionaryKey: "FaemyrPreview") as? Bool) ?? false }
+    /// A tag such as "macos-v1.0.1-beta" or "-rc.1" is a pre-release even when the GitHub flag was left unticked.
+    public static func preReleaseTag(_ tag: String) -> Bool {
+        tag.range(of: #"\d+\.\d+(\.\d+)?[-.+]?(alpha|beta|rc|preview|pre|dev)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
     public static var architecture: String {
         #if arch(arm64)
         return "arm64"
@@ -150,9 +155,9 @@ public enum UpdateChecker {
         var best: (version: [Int], info: UpdateInfo)?
         for r in list {
             if r["draft"] as? Bool == true { continue }
-            let pre = r["prerelease"] as? Bool == true
-            if pre && !allowPrerelease { continue }
             let tag = r["tag_name"] as? String ?? ""
+            let pre = r["prerelease"] as? Bool == true || preReleaseTag(tag)
+            if pre && !allowPrerelease { continue }
             guard let v = parse(tag), isNewer(v, than: now) else { continue }
             var asset: (String, String, Int64, Int)?; var sums: String?
             for a in r["assets"] as? [[String: Any]] ?? [] {

@@ -635,6 +635,29 @@ do {
     let next = try UpdateChecker.choose(planned, current: "0.10.54", allowPrerelease: true, arch: "arm64")
     check(UpdateChecker.parse("macos-v0.10.55-preview") == [0, 10, 55] && next?.tag == "macos-v0.10.55-preview" && next?.version == "0.10.55"
           && next?.assetName == "Faemyr-macOS-arm64-0.10.55.zip", "update: \"macos-v0.10.55-preview\" reads as 0.10.55 and is offered; Windows v0.10.56 without a mac asset is ignored")
+    // 1.0.0 is a final build: it takes the next final macOS release and nothing else: not a pre-release (ticked, or
+    // only named "-beta"/"-rc"), not a Windows release without a macOS package.
+    let afterOne = try JSONSerialization.data(withJSONObject: [
+        release("v1.0.4", [asset("Faemyr-1.0.4-Windows-x64-Setup.exe"), sums]),                          // Windows only
+        release("macos-v1.0.3-rc.1", [asset("Faemyr-macOS-arm64-1.0.3.zip"), sums]),                     // pre-release by name, flag unticked
+        release("macos-v1.0.2-beta", pre: true, [asset("Faemyr-macOS-arm64-1.0.2.zip"), sums]),           // pre-release
+        release("macos-v1.0.1", [asset("Faemyr-macOS-arm64-1.0.1.zip"), sums]),                          // final
+        release("v1.0.0", [asset("Faemyr-1.0.0-Windows-x64-Setup.exe"), sums]),
+        release("macos-v1.0.0", [asset("Faemyr-macOS-arm64-1.0.0.zip"), sums]),
+    ] as [[String: Any]])
+    let finalNext = try UpdateChecker.choose(afterOne, current: "1.0.0", allowPrerelease: false, arch: "arm64")
+    check(finalNext?.tag == "macos-v1.0.1" && finalNext?.assetName == "Faemyr-macOS-arm64-1.0.1.zip" && finalNext?.prerelease == false,
+          "update: a 1.0.0 final build is offered \"macos-v1.0.1\" and ignores \"macos-v1.0.2-beta\", \"macos-v1.0.3-rc.1\" and Windows \"v1.0.4\" (got \(finalNext?.tag ?? "nil"))")
+    check(try UpdateChecker.choose(afterOne, current: "1.0.1", allowPrerelease: false, arch: "arm64") == nil, "update: a 1.0.1 final build sees nothing newer that is final")
+    check(UpdateChecker.preReleaseTag("macos-v1.0.2-beta") && UpdateChecker.preReleaseTag("macos-v1.0.3-RC.1") && UpdateChecker.preReleaseTag("macos-v0.10.55-preview")
+          && !UpdateChecker.preReleaseTag("macos-v1.0.1") && !UpdateChecker.preReleaseTag("v1.0.0"), "update: pre-release tag names are recognised")
+    // The shipped Info.plist is the 1.0.0 final: build.sh reads the version from it and FaemyrPreview decides the channel.
+    do {
+        let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+        let info = (try? PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)) as? [String: Any] ?? [:]
+        check(info["CFBundleShortVersionString"] as? String == "1.0.0" && info["FaemyrPreview"] as? Bool == false && UpdateChecker.preReleaseTag("macos-v" + (info["CFBundleShortVersionString"] as? String ?? "")) == false,
+              "Info.plist: version 1.0.0, FaemyrPreview false (final releases only)")
+    }
     // build.sh writes Faemyr-macOS-<arch>-<version>.zip and the matcher needs "-macOS-<arch>-": the two must agree.
     // (No released build carries the updater yet, so a rename would change build.sh, matcher and this test together.)
     let renamed = try JSONSerialization.data(withJSONObject: [release("macos-v0.10.55-preview", pre: true, [asset("Faemyr-0.10.55-macOS-arm64.zip"), sums])] as [[String: Any]])

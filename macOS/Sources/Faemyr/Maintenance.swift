@@ -172,12 +172,11 @@ enum LicenceText {
     static var licenceFolder: URL? { Bundle.main.url(forResource: "LICENSE", withExtension: "txt")?.deletingLastPathComponent() }
     static func text(_ url: URL?) -> String { url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? tr("Bu derlemede lisans dosyası bulunamadı.") }
 
-    /// About panel credits: the preview note, then the licence and the third-party notices in full (scrollable).
+    /// About panel credits: the third-party notices and the licence in full (scrollable).
     static func aboutCredits() -> NSAttributedString {
         let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
         let head: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]
-        let s = NSMutableAttributedString(string: tr("Faemyr'ın macOS sürümü hâlâ geliştirme aşamasında. Bazı özellikler eksik olabilir veya beklenmedik davranabilir.") + "\n\n", attributes: body)
-        s.append(NSAttributedString(string: tr("Üçüncü taraf bildirimleri") + "\n", attributes: head))
+        let s = NSMutableAttributedString(string: tr("Üçüncü taraf bildirimleri") + "\n", attributes: head)
         s.append(NSAttributedString(string: text(notices) + "\n\n", attributes: body))
         s.append(NSAttributedString(string: tr("Faemyr lisansı") + "\n", attributes: head))
         s.append(NSAttributedString(string: text(licence), attributes: body))
@@ -211,7 +210,7 @@ struct UpdateControl: View {
 
     var status: String {
         let _ = model.maintenanceRevision
-        var lines = [trn("Bu sürüm: {0} (macOS önizleme)", AppBrand.version)]
+        var lines = [trn("Bu sürüm: {0}", AppBrand.version)]
         if let v = model.availableUpdate { lines.append(trn("Yeni sürüm: Faemyr {0}", v)) }
         else if model.updatePrefs.lastCheck != nil { lines.append(tr("Faemyr güncel.")) }
         if let last = model.updatePrefs.lastCheck { lines.append(trn("Son denetim: {0}", maintenanceDateText(last))) }

@@ -1,6 +1,6 @@
 # Faemyr — Local Music Player
 
-Faemyr is a customizable, local-first music player for Windows (a native macOS version is in [preview](#macos-preview)), combining high-resolution audio with a modern modular interface and a personal music library. Current version: **0.10.55**.
+Faemyr is a customizable, local-first music player for Windows and [macOS](#macos), combining high-resolution audio with a modern modular interface and a personal music library. Current version: **1.0.0**.
 
 Faemyr plays the music files on your computer. Library scanning, artwork, statistics and audio visualization work locally. Optional online lyrics, artist photographs, Wikipedia summaries, cover search, ListenBrainz scrobbling and the update check require an internet connection; each can be left off. The interface is available in English and Turkish. 
 
@@ -85,11 +85,11 @@ When upgrading from Lyra, choose the existing installation directory. Your libra
 
 Keep the executable and its companion files together. Do not run the application directly from inside the ZIP. The required .NET runtime is bundled. The application creates a `data` folder for your library, preferences and cache; preserve it when upgrading.
 
-The current distribution targets Windows 10 version 1809 or newer and Windows 11, x64. Direct compatibility testing on Windows 10 is still pending. Windows media flyout and lock-screen visibility depend on the Windows version and system settings. The Windows packages do not include the macOS version; see [macOS (preview)](#macos-preview) below.
+The current distribution targets Windows 10 version 1809 or newer and Windows 11, x64. Direct compatibility testing on Windows 10 is still pending. Windows media flyout and lock-screen visibility depend on the Windows version and system settings. The Windows packages do not include the macOS version; see [macOS](#macos) below.
 
-## macOS (preview)
+## macOS
 
-A native macOS version (SwiftUI and Core Audio) is in preview. It is published as separate pre-releases tagged `macos-v…-preview`. Requirements: Apple silicon and macOS 14 or newer.
+A native macOS version (SwiftUI and Core Audio). It is published as its own release, tagged `macos-v…` (for example `macos-v1.0.0`), next to the Windows releases. Requirements: Apple silicon and macOS 14 or newer.
 
 1. Download `Faemyr-macOS-arm64-<version>.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/berkcankara/FAEMYR/releases).
 2. Unzip it and move **Faemyr.app** to Applications.

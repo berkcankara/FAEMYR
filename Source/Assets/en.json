@@ -1261,5 +1261,8 @@
   "Bronz · 16 bit / 48 kHz'e kadar": "Bronze · up to 16-bit / 48 kHz",
   "Karışık oynat": "Shuffle play",
   "Bu sayfadaki parçaları karışık sırayla çalar": "Plays the tracks on this page in a random order",
-  "Bulunamadı: disk bağlı olmayabilir ya da klasör taşınmış olabilir.": "Not found: the disk may be disconnected or the folder moved."
+  "Bulunamadı: disk bağlı olmayabilir ya da klasör taşınmış olabilir.": "Not found: the disk may be disconnected or the folder moved.",
+  "Güncelleme mevcut": "Update available",
+  "Güncelleme mevcut: Faemyr ": "Update available: Faemyr ",
+  " hazır · ayrıntılar için tıkla": " is ready · click for details"
 }

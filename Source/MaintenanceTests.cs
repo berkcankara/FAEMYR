@@ -118,7 +118,14 @@ public static class MaintenanceTests
    window=new MainWindow{Opacity=0,ShowInTaskbar=false,Width=1200,Height=800};window.Show();for(int i=0;i<400&&!Field<bool>(window,"libraryReady");i++)await Task.Delay(10);
    var badge=Field<Button?>(window,"updateBadge");Check(badge!=null&&badge.Visibility==Visibility.Collapsed,"No badge before a check");
    string line=await (Task<string>)Call(window,"CheckForUpdate",true)!;
-   Check(badge!.IsVisible&&(badge.Content as string)!.Contains(newer.TrimStart('v'))&&line.Contains(newer.TrimStart('v')),"A found update shows a badge at the top",new{line,content=badge.Content});
+   window.UpdateLayout();string badgeText=string.Concat(FindAll<TextBlock>(badge!).Select(t=>t.Text)),badgeName=System.Windows.Automation.AutomationProperties.GetName(badge!),badgeTip=badge!.ToolTip as string??"";
+   Check(badge!.IsVisible&&badgeText.Contains("Güncelleme mevcut")&&!badgeText.Contains(newer.TrimStart('v'))&&badgeName.Contains(newer.TrimStart('v'))&&badgeTip.Contains(newer.TrimStart('v'))&&line.Contains(newer.TrimStart('v')),"A found update shows an \"Update available\" badge at the top, with the version in its tooltip",new{line,badgeText,badgeName,badgeTip});
+   Check(badge.ActualHeight>=22&&badge.ActualHeight<=32,"The badge fits the title bar",new{badge.ActualHeight});
+   if(badge.Parent is FrameworkElement bar&&bar.ActualWidth>0)
+   {
+    var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(bar.ActualWidth*2),(int)Math.Ceiling(bar.ActualHeight*2),192,192,System.Windows.Media.PixelFormats.Pbgra32);var visual=new System.Windows.Media.DrawingVisual();using(var dc=visual.RenderOpen()){var rect=new Rect(0,0,bar.ActualWidth,bar.ActualHeight);dc.DrawRectangle(window.TryFindResource("Surface") as System.Windows.Media.Brush??System.Windows.Media.Brushes.Black,null,rect);dc.DrawRectangle(new System.Windows.Media.VisualBrush(bar),null,rect);}bitmap.Render(visual);
+    var png=new System.Windows.Media.Imaging.PngBitmapEncoder();png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));using var file=File.Create(Path.Combine(directory,"update-badge.png"));png.Save(file);
+   }
    Check(UpdatePreferences.Load().LastCheck>DateTimeOffset.Now.AddMinutes(-1),"The time of the check is remembered");
    Call(window,"OpenSettings","maintenance");var dialog=Field<Window?>(window,"settingsWindow");await Task.Delay(200);
    bool hasSection=dialog!=null&&FindAll<Button>(dialog).Any(b=>System.Windows.Automation.AutomationProperties.GetAutomationId(b)=="SettingsNav_maintenance");

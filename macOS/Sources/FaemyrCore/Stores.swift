@@ -100,7 +100,7 @@ public final class LocalPlaylist: Codable, Identifiable, Hashable {
         let p = LocalPlaylist(); p.id = id; p.name = name; p.description = description; p.cover = cover; p.color = color
         p.tracks = tracks; p.created = created; p.smartQuery = smartQuery; p.smartSort = smartSort; p.smartCount = smartCount; return p
     }
-    public var detail: String { smartQuery != nil ? tr("Akıllı liste · ") + "\(smartCount)" + tr(" parça") : "\(tracks.count)" + tr(" parça") }
+    public var detail: String { smartQuery != nil ? tr("Akıllı liste · ") + trc(smartCount, " parça") : trc(tracks.count, " parça") }
     public var initial: String { let n = name.trimmingCharacters(in: .whitespaces); return n.isEmpty ? "♪" : String(n.prefix(1)).uppercased() }
     public static func == (a: LocalPlaylist, b: LocalPlaylist) -> Bool { a === b }
     public func hash(into h: inout Hasher) { h.combine(ObjectIdentifier(self)) }

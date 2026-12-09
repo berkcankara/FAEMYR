@@ -7,7 +7,7 @@ import FaemyrCore
 /// visualizer, the mini player and Settings, walks the accessibility tree SwiftUI builds for VoiceOver and
 /// lists every button that has no name; also checks the Space key's text-field rule.
 @MainActor enum AccessibilityCheck {
-    struct Found { var buttons = 0; var unnamed: [String] = []; var names: [String] = [] }
+    struct Found { var buttons = 0; var unnamed: [String] = []; var names: [String] = []; var frames: [String: NSRect] = [:] }
 
     /// Asks a node by selector: SwiftUI's AccessibilityNode answers the NSAccessibility methods without
     /// declaring the protocol, and not the old attribute API.
@@ -29,12 +29,14 @@ import FaemyrCore
         // Scroll-bar arrows and page areas are AppKit's own, named by their subrole.
         if buttonRoles.contains(role) && parentRole != NSAccessibility.Role.scrollBar.rawValue {
             found.buttons += 1; found.names.append(label.isEmpty ? title : label)
+            if o.responds(to: NSSelectorFromString("accessibilityFrame")), let f = o.value(forKey: "accessibilityFrame") as? NSRect { found.frames[label.isEmpty ? title : label] = f }
             if label.isEmpty && title.isEmpty {
                 let help = text("accessibilityHelp", .help)
                 found.unnamed.append(path + " [" + role + (help.isEmpty ? "" : " help: " + help) + "]")
             }
         }
         let name = label.isEmpty ? title : label
+        if !name.isEmpty, found.frames[name] == nil, o.responds(to: NSSelectorFromString("accessibilityFrame")), let f = o.value(forKey: "accessibilityFrame") as? NSRect { found.frames[name] = f }
         if ProcessInfo.processInfo.environment["FAEMYR_AX_DUMP"] != nil { print(String(repeating: " ", count: depth) + role + " '" + name + "'") }
         let kids = (ask(o, "accessibilityChildren") as? [Any]) ?? (o.accessibilityAttributeValue(.children) as? [Any]) ?? []
         for (i, c) in kids.enumerated() {
@@ -89,6 +91,39 @@ import FaemyrCore
             let (window, host) = host(FullscreenPlayer().environment(model).environment(\.theme, model.theme), size); await settle()
             var found = Found(); walk(host, &found, "fullscreen")
             check(found.buttons > 5 && found.unnamed.isEmpty, "VoiceOver: every button has a name — fullscreen with visualizer (\(found.buttons) buttons)" + (found.unnamed.isEmpty ? "" : ":\n    " + found.unnamed.joined(separator: "\n    ")))
+            window.orderOut(nil)
+        }
+        // The sidebar at the minimum window size (1120×720): every rail button sits fully above Settings and
+        // the macOS preview notice, instead of being cut off under it (walkthrough: "Statistics" half hidden).
+        for height in [720.0, 900.0] {
+            let sz = NSSize(width: 1120, height: height)
+            model.navigate("albums")
+            let (window, host) = host(MainWindowView().environment(model), sz); await settle()
+            var found = Found(); walk(host, &found, "sidebar")
+            let rail = ["Albümler", "Sanatçılar", "Tüm parçalar", "Favoriler", "Çalma listeleri", "Çalma kuyruğu", "Göz at", "İstatistikler"].map { tr($0) }
+            let floor = max(found.frames[tr("Ayarlar")]?.maxY ?? .infinity, found.frames[tr("macOS önizleme")]?.maxY ?? -.infinity)
+            let hidden = rail.filter { n in guard let f = found.frames[n] else { return true }; return f.minY < floor + 4 || !window.frame.contains(f) }
+            let notice = found.frames[tr("macOS önizleme")] != nil
+            check(hidden.isEmpty && (height < 800 || notice), "sidebar at 1120×\(Int(height)): every page button visible\(notice ? ", preview notice below them" : ", preview notice stepped aside")" + (hidden.isEmpty ? "" : " — cut off: " + hidden.joined(separator: ", ")))
+            window.orderOut(nil)
+        }
+        // The smart playlist editor at its window size shows every control unscrolled (walkthrough: "Filter
+        // examples" sat below the fold at 620×730).
+        for smart in [true, false] {
+            let p = LocalPlaylist(); p.name = "Akıllı: Caz"; if smart { p.smartQuery = "genre:Caz" }
+            let sz = PlaylistEditor.size(smart: smart)
+            let (window, host) = host(PlaylistEditorView(draft: p, existing: nil, smart: smart, initial: [], title: tr("Çalma listesi oluştur"), close: {}).environment(model).environment(\.theme, model.theme), sz); await settle()
+            var found = Found(); walk(host, &found, "editor")
+            let wanted = smart ? [tr("Filtre örnekleri"), tr("Oluştur"), tr("Vazgeç")] : [tr("Kapak seç…"), tr("Oluştur"), tr("Vazgeç")]
+            // The form scrolls above the footer: its last control must end above the footer's buttons
+            // (screen coordinates grow upwards), not merely inside the window.
+            let footerTop = found.frames[tr("Vazgeç")].map { $0.maxY } ?? .infinity
+            let outside = wanted.filter { n in
+                guard let f = found.frames[n] else { return true }
+                return !window.frame.insetBy(dx: -1, dy: -1).contains(f) || (n != tr("Oluştur") && n != tr("Vazgeç") && f.minY < footerTop + 4)
+            }
+            if ProcessInfo.processInfo.environment["FAEMYR_AX_DUMP"] != nil { print(wanted.map { "\($0) \(found.frames[$0].map { NSStringFromRect($0) } ?? "-")" }) }
+            check(outside.isEmpty, "playlist editor\(smart ? " (smart)" : ""): every control visible at \(Int(sz.width))×\(Int(sz.height))" + (outside.isEmpty ? "" : " — hidden or missing: " + outside.joined(separator: ", ")))
             window.orderOut(nil)
         }
         // Space: a text field being edited keeps it (typing), anything else plays or pauses.

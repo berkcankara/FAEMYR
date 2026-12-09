@@ -142,10 +142,10 @@ public final class Track: Codable, Identifiable, Hashable, @unchecked Sendable {
     public var quality: String {
         if isDsd {
             let mhz = String(format: "%.4g", Double(dsdRate) / 1_000_000)
-            return "DSD\(dsdRate > 0 ? dsdRate / 44100 : 0) · \(mhz) MHz · \(channels)" + tr(" kanal")
+            return "DSD\(dsdRate > 0 ? dsdRate / 44100 : 0) · \(mhz) MHz · " + trc(channels, " kanal")
         }
         let khz = trimmedNumber(Double(sampleRate) / 1000, 3)
-        return "\(codec.uppercased()) · \(bits > 0 ? "\(bits) bit" : tr("kodlanmış ses")) / \(khz) kHz · \(channels)" + tr(" kanal")
+        return "\(codec.uppercased()) · \(bits > 0 ? "\(bits) bit" : tr("kodlanmış ses")) / \(khz) kHz · " + trc(channels, " kanal")
     }
 }
 
@@ -164,12 +164,12 @@ public struct AlbumCard: Identifiable, Hashable {
     public var count = 0
     public var year = 0
     public var isFavorite = false
-    public var detail: String { "\(artist) · \(count)" + tr(" parça") }
+    public var detail: String { "\(artist) · " + trc(count, " parça") }
     public var countLabel: String { " · \(count)" + tr(" parça") }
     public init(key: String, title: String, artist: String, cover: String?, count: Int, year: Int, isFavorite: Bool) {
         self.key = key; self.title = title; self.artist = artist; self.cover = cover; self.count = count; self.year = year; self.isFavorite = isFavorite
     }
-    public var tooltip: String { "\(title)\n\(artist) · " + (year > 0 ? "\(year) · " : "") + "\(count)" + tr(" parça") }
+    public var tooltip: String { "\(title)\n\(artist) · " + (year > 0 ? "\(year) · " : "") + trc(count, " parça") }
 }
 
 public struct ArtistCard: Identifiable, Hashable {
@@ -179,7 +179,7 @@ public struct ArtistCard: Identifiable, Hashable {
     public var albums = 0
     public var tracks = 0
     public init(name: String, cover: String?, albums: Int, tracks: Int) { self.name = name; self.cover = cover; self.albums = albums; self.tracks = tracks }
-    public var detail: String { "\(albums)" + tr(" albüm · ") + "\(tracks)" + tr(" parça") }
+    public var detail: String { trc(albums, " albüm · ") + trc(tracks, " parça") }
 }
 
 public struct GalleryRow<T: Hashable>: Hashable, Identifiable {

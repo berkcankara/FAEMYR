@@ -398,15 +398,21 @@ struct AlbumCardView: View {
                 ArtistLinks(names: card.artist, suffix: card.countLabel, size: 12, color: theme.muted).lineLimit(1)
             }
         }
-        .contextMenu {
-            Button(tr(model.favorites.isAlbumFavorite(card.key) ? "Favorilerden çıkar" : "Favorile")) { model.toggleAlbumFavorite(card.key) }
-            Button(tr("Hemen sonra çal")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == card.key }), next: true) }
-            Button(tr("Bu albümden radyo başlat")) { if let seed = model.albumRadioSeed(card.key) { Task { await model.startRadio(seed) } } }
-            Button(tr("Sıraya ekle")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == card.key }), next: false) }
-            Divider()
-            Button(tr("Albümün etiketlerini düzenle…")) { model.editAlbumTags(card.key) }.disabled(model.tagWorkBusy)
-            Button(model.albumHasCover(card.key) ? tr("İnternette başka kapak ara…") : tr("Eksik kapağı internette ara…")) { CoverSearchWindow.open(model, albumKey: card.key) }
-        }
+        .contextMenu { AlbumCardMenu(key: card.key) }
+    }
+}
+
+struct AlbumCardMenu: View {
+    @Environment(AppModel.self) var model
+    let key: String
+    var body: some View {
+        Button(tr(model.favorites.isAlbumFavorite(key) ? "Favorilerden çıkar" : "Favorile")) { model.toggleAlbumFavorite(key) }
+        Button(tr("Hemen sonra çal")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == key }), next: true) }
+        Button(tr("Bu albümden radyo başlat")) { if let seed = model.albumRadioSeed(key) { Task { await model.startRadio(seed) } } }
+        Button(tr("Sıraya ekle")) { model.enqueue(AlbumDiscs.order(model.library.filter { $0.albumKey == key }), next: false) }
+        Divider()
+        Button(tr("Albümün etiketlerini düzenle…")) { model.editAlbumTags(key) }.disabled(model.tagWorkBusy)
+        Button(model.albumHasCover(key) ? tr("İnternette başka kapak ara…") : tr("Eksik kapağı internette ara…")) { CoverSearchWindow.open(model, albumKey: key) }
     }
 }
 

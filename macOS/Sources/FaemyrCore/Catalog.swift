@@ -257,7 +257,7 @@ public struct AlbumAudioInfo {
         var order: [String] = []; var counts: [String: Int] = [:]
         for t in tracks { let k = format(t); if counts[k] == nil { order.append(k) }; counts[k, default: 0] += 1 }
         if order.isEmpty { return AlbumAudioInfo(text: tr("Ses bilgisi yok"), details: "") }
-        let details = order.map { "\($0) · \(counts[$0]!)" + tr(" parça") }.joined(separator: "\n")
+        let details = order.map { "\($0) · " + trc(counts[$0]!, " parça") }.joined(separator: "\n")
         if order.count <= 2 { return AlbumAudioInfo(text: order.joined(separator: "\n"), details: details) }
         if tracks.contains(where: { $0.isDsd || $0.bits <= 0 || $0.sampleRate <= 0 }) { return AlbumAudioInfo(text: tr("Karma ses biçimleri"), details: details) }
         let bits = Array(Set(tracks.map(\.bits))).sorted()

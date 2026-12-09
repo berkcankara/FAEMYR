@@ -130,12 +130,17 @@ extension AppModel {
         return .init(library: library, roots: roots, signal: signal, device: deviceName, devices: deviceList, system: system)
     }
 
-    func saveDiagnostics() async -> String? {
+    func diagnosticsConfirmation() -> NSAlert {
         let confirm = NSAlert()
         confirm.messageText = tr("Tanılama paketi")
         confirm.informativeText = tr("Pakete girecekler:") + "\n" + DiagnosticsPackage.contents.map { "• " + $0 }.joined(separator: "\n")
             + "\n\n" + tr("macOS ve ekran bilgisi, ses aygıtları ve sinyal yolu, arşivin yalnızca biçim sayıları, davranış ayarları ve hata günlükleri. Arşiv veritabanı, dosya ve parça adları, favoriler, çalma listeleri, dinleme geçmişi, hesaplar ve token'lar eklenmez; müzik klasörleri ve ev klasörü yer tutucuyla yazılır. Paket hiçbir yere gönderilmez.")
         confirm.addButton(withTitle: tr("Kaydet") + "…"); confirm.addButton(withTitle: tr("Vazgeç"))
+        return confirm
+    }
+
+    func saveDiagnostics() async -> String? {
+        let confirm = diagnosticsConfirmation()
         guard confirm.runModal() == .alertFirstButtonReturn else { return nil }
         let panel = NSSavePanel()
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd-HHmm"
@@ -287,6 +292,9 @@ struct BackupControl: View {
 
     var restoreMessage: String {
         guard let b = backups.first(where: { $0.path == selected }) else { return "" }
+        return Self.restoreMessage(for: b)
+    }
+    static func restoreMessage(for b: BackupInfo) -> String {
         var text = trn("{0} tarihli yedek geri yüklensin mi? Çalma durdurulur ve Faemyr yeniden başlar. Şu anki durum önce ayrıca yedeklenir; bu yedekte olmayan dosyalar olduğu gibi kalır.", maintenanceDateText(b.created))
         if b.fromWindows {
             text += "\n\n" + tr("Bu yedek Windows'ta alınmış. Yalnızca dosya yolu içermeyen ayarlar, ekolayzır, “şu an dinleniyor” tercihi ve dinleme günlüğü geri yüklenir. Windows'taki ListenBrainz ve Last.fm bağlantıları ile gönderilmeyi bekleyen dinlemeler taşınmaz; bu Mac'teki hesap bağlantısı olduğu gibi kalır. Arşiv veritabanı (puanlar, çalma sayıları), çalma listeleri, favoriler, kuyruk, dinleme geçmişi ve etiket düzenlemeleri Windows yollarına bağlı olduğu için atlanır; bu Mac'teki halleri korunur.")

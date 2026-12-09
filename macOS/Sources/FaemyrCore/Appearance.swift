@@ -88,7 +88,12 @@ public enum Themes {
         let ink = p["Ink"]
         out.colors["Muted"] = mix(p["Muted"], ink, 0.5)
         out.colors["Line"] = mix(p["Line"], ink, 0.35)
-        for key in ["GlassSurface", "HeaderSurface", "AlternateSurface"] { if var c = p.colors[key] { c.a = 255; out.colors[key] = c } }
+        // Translucent surfaces become solid by painting them over what lies beneath (the list backdrop over the
+        // canvas, header and alternate rows over the list backdrop), not by dropping their alpha: the light
+        // theme's alternate row is a faint black, which turned solid black and hid the row's text.
+        func over(_ c: RGBA, _ base: RGBA) -> RGBA { mix(base, RGBA(c.r, c.g, c.b, 255), Double(c.a) / 255) }
+        if let g = p.colors["GlassSurface"] { out.colors["GlassSurface"] = over(g, p["Canvas"]) }
+        for key in ["HeaderSurface", "AlternateSurface"] { if let c = p.colors[key] { out.colors[key] = over(c, out["GlassSurface"]) } }
         return out
     }
     public static let choices = [ThemeChoice(id: "dark", text: "Koyu"), ThemeChoice(id: "light", text: "Açık"), ThemeChoice(id: "warm", text: "Sıcak"), ThemeChoice(id: "oled", text: "OLED · Tam siyah")]

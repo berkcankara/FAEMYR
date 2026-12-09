@@ -66,7 +66,7 @@ final class VisualizerHostView: NSView {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.updateRunning() } })
         }
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.worker?.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+            MainActor.assumeIsolated { self?.worker?.reduceMotion = SystemA11y.reduceMotion }
         })
         start()
     }
@@ -79,7 +79,7 @@ final class VisualizerHostView: NSView {
         let scale = screen?.backingScaleFactor ?? 2, size = screen?.frame.size ?? CGSize(width: 1440, height: 900)
         let w = VisualizerWorker(screenWidth: size.width * scale, screenHeight: size.height * scale, scene: Self.lastScene)
         w.startStride = Self.lastStride
-        w.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        w.reduceMotion = SystemA11y.reduceMotion
         w.sceneChanged = { [weak self] i in DispatchQueue.main.async { self?.onScene?(i) } }
         let maximum = w.maximumSize
         surfaces = (0..<2).compactMap { _ in
@@ -194,7 +194,8 @@ struct TitleFade { var opacity = 0.0; var y = 14.0 }
 /// makes the panel opaque.
 struct FrostedLyrics<Content: View>: View {
     @Environment(\.theme) var theme
-    @Environment(\.accessibilityReduceTransparency) var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) var systemReduceTransparency
+    var reduceTransparency: Bool { systemReduceTransparency || SystemA11y.forced("transparency") }
     @Environment(\.colorSchemeContrast) var contrast
     let fontSize: Double
     let content: Content
@@ -279,7 +280,8 @@ extension SettingsController {
 /// makes it denser with a clear edge.
 struct GlassModule: ViewModifier {
     @Environment(\.theme) var theme
-    @Environment(\.accessibilityReduceTransparency) var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) var systemReduceTransparency
+    var reduceTransparency: Bool { systemReduceTransparency || SystemA11y.forced("transparency") }
     @Environment(\.colorSchemeContrast) var contrast
     @Environment(\.fullscreenGlassBright) var bright
     let light: Bool

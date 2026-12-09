@@ -69,3 +69,13 @@ final class FolderWatcher {
         center.playbackState = m.audio.isPlaying ? .playing : m.audio.isPaused ? .paused : .stopped
     }
 }
+
+/// The system's display accessibility options. Offscreen snapshots may force them on with
+/// FAEMYR_SNAPSHOT_A11Y=contrast,transparency,motion to check each layout; the app itself only reads the system.
+enum SystemA11y {
+    @MainActor static func forced(_ name: String) -> Bool {
+        Snapshot.running && (ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_A11Y"] ?? "").split(separator: ",").contains { $0 == name }
+    }
+    @MainActor static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || forced("motion") }
+    @MainActor static var increaseContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast || forced("contrast") }
+}

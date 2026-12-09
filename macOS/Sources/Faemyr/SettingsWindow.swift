@@ -14,6 +14,7 @@ struct SettingsView: View {
     /// Development aids for snapshots: start with a search, or jump to a row as search would.
     var initialQuery = ""
     var initialJump = ""
+    var initialAdvanced = false
     @Local private var category = "general"
     @Local private var query = ""
     @Local private var highlighted: String?
@@ -54,6 +55,7 @@ struct SettingsView: View {
         .background(Button("") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).opacity(0).accessibilityHidden(true))
         .onAppear {
             open(model.settingsSection)
+            if initialAdvanced { advancedOpen.insert(model.settingsSection) }
             if !initialQuery.isEmpty { query = initialQuery }
             if let e = SettingsCatalog.entries.first(where: { $0.id == initialJump }) { jump(e) }
         }
@@ -623,12 +625,22 @@ struct PcmLimitsControl: View {
 struct FoldersControl: View {
     @Environment(AppModel.self) var model
     @Environment(\.theme) var theme
+    /// A folder that is not there now (an external disk not connected, a moved folder) says so; its tracks
+    /// stay in the library until the disk is back or the folder is removed.
+    static func status(_ root: String) -> String? {
+        var dir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: root, isDirectory: &dir) && dir.boolValue ? nil : tr("Bulunamadı — disk bağlı değil veya klasör taşınmış olabilir.")
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(model.roots, id: \.self) { root in
                 HStack {
-                    Image(systemName: "folder").foregroundStyle(theme.muted)
-                    Text(root).lineLimit(1).truncationMode(.middle)
+                    let status = Self.status(root)
+                    Image(systemName: status == nil ? "folder" : "exclamationmark.triangle").foregroundStyle(status == nil ? theme.muted : theme.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(root).lineLimit(1).truncationMode(.middle)
+                        if let status { Text(status).font(.system(size: 11)).foregroundStyle(theme.muted) }
+                    }
                     Spacer()
                     Button(tr("Kaldır")) { model.removeRoot(root) }.buttonStyle(FButtonStyle(padding: EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)))
                 }
@@ -650,7 +662,7 @@ struct ScanControl: View {
                 Button(tr("Tüm etiketleri yeniden oku")) { model.rescan(force: true) }.buttonStyle(FButtonStyle()).disabled(model.scanning)
                 if model.scanning { Button(tr("Taramayı durdur")) { model.cancelScan() }.buttonStyle(FButtonStyle()) }
             }
-            Text(model.status.isEmpty ? numberText(model.library.count) + tr(" parça") : model.status).font(.system(size: 12)).foregroundStyle(theme.muted).lineLimit(1)
+            Text(model.status.isEmpty ? trc(model.library.count, " parça", grouped: true) : model.status).font(.system(size: 12)).foregroundStyle(theme.muted).lineLimit(1)
         }
     }
 }

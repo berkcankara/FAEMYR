@@ -6,7 +6,8 @@ import FaemyrCore
 /// synchronized lyrics on the right, auto-hiding player controls below.
 struct FullscreenPlayer: View {
     @Environment(AppModel.self) var model
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var systemReduceMotion
+    var reduceMotion: Bool { systemReduceMotion || SystemA11y.forced("motion") }
     @Environment(\.theme) var theme
     @Local private var controlsVisible = true
     @Local private var lastMove = Date()
@@ -249,11 +250,11 @@ extension FullscreenPlayer {
     }
     func showTitle() {
         let path = (model.now ?? model.inspected)?.path
-        guard path != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard path != nil, !SystemA11y.reduceMotion else { return }
         titlePath = path; titleTrigger += 1
     }
     func sceneChanged(_ index: Int) {
-        guard VisualizerScene.all.indices.contains(index), !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard VisualizerScene.all.indices.contains(index), !SystemA11y.reduceMotion else { return }
         sceneName = tr(VisualizerScene.all[index].name); sceneTrigger += 1
     }
 
@@ -300,7 +301,7 @@ extension FullscreenPlayer {
     /// Track change: the old cover fades out over 650 ms, the title block slides up and fades in with the
     /// lyrics over 480 ms (FullscreenTransitions.cs). Colors crossfade in FullscreenBackdrop.
     func trackChanged(from old: String?) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { previousCover = nil; return }
+        guard !SystemA11y.reduceMotion else { previousCover = nil; return }
         previousCover = old; previousCoverOpacity = old == nil ? 0 : 1
         textOpacity = 0; textOffset = 12
         withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.65)) { previousCoverOpacity = 0 } completion: { if previousCoverOpacity == 0 { previousCover = nil } }
@@ -325,7 +326,7 @@ struct FullscreenBackdrop: View {
         let fallback = theme.palette["Accent"]
         let current = stops.isEmpty ? FullscreenPalette.gradient(nil, light: light, fallback: theme.palette["Canvas"]) : stops
         let lightColors = lights.isEmpty ? [fallback, fallback, fallback].map { FullscreenPalette.auraColor($0, light: light) } : lights
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduce = SystemA11y.reduceMotion
         GeometryReader { geo in
             ZStack {
                 gradient(current)
@@ -376,7 +377,7 @@ struct FullscreenBackdrop: View {
         let (first, second) = dominant ?? (accent, accent)
         let mixed = RGBA(UInt8((Int(first.r) + Int(second.r)) / 2), UInt8((Int(first.g) + Int(second.g)) / 2), UInt8((Int(first.b) + Int(second.b)) / 2))
         let nextLights = [first, second, mixed].map { FullscreenPalette.auraColor($0, light: light) }
-        let animate = !stops.isEmpty && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animate = !stops.isEmpty && !SystemA11y.reduceMotion
         if animate {
             previousStops = stops; previousOpacity = 1; stops = next
             withAnimation(.timingCurve(0.645, 0.045, 0.355, 1, duration: 0.9)) { previousOpacity = 0; lights = nextLights }
@@ -432,7 +433,8 @@ final class AuraMotion {
 struct MiniPlayerView: View {
     @Environment(AppModel.self) var model
     @Local private var pinned = false
-    @Local private var expanded = false
+    @Local private var expanded: Bool
+    init(expanded: Bool = false) { _expanded = Local(initialValue: expanded) }
     var body: some View {
         let theme = model.theme
         let t = model.now

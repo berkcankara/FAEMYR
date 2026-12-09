@@ -7,24 +7,6 @@ import FaemyrCore
 @MainActor enum Snapshot {
     /// True while an offscreen snapshot is being rendered (views that need a live display draw a still).
     static var running = false
-    static func syntheticLibrary() -> [Track] {
-        func album(_ name: String, _ artist: String, _ count: Int, _ codec: String, _ bits: Int, _ rate: Int, year: Int, genre: String) -> [Track] {
-            AlbumPageCheck.tracks(album: name, artist: artist, count: count, codec: codec, bits: bits, rate: rate).enumerated().map { i, t in
-                t.fields = [MetadataField("Vorbis / GENRE", genre), MetadataField("Vorbis / DATE", String(year))]
-                if codec == "dsf" { t.dsdRate = rate; t.sampleRate = rate / 8; t.bits = 1 }
-                t.title = ["Işıklar", "Gece Yarısı", "Şehir", "Ağır Çekim", "İlk Kar", "Rüzgâr", "Öğle Sıcağı", "Çınar"][i % 8] + " \(i + 1)"
-                t.seconds = Double(180 + (i * 37) % 240); t.bitRate = Int64(codec == "mp3" ? 320_000 : bits * min(rate, 384000) * 2 * 6 / 10); return t
-            }
-        }
-        return album("Altın Plak", "Örnek Orkestra", 12, "flac", 24, 192000, year: 2021, genre: "Klasik")
-            + album("Gümüş Işık", "Ayşe Gül", 10, "flac", 24, 96000, year: 2019, genre: "Caz")
-            + album("Bronz Şehir", "Ilgaz", 10, "flac", 16, 44100, year: 2004, genre: "Elektronik")
-            + album("Kayıp Kaset", "Ilgaz", 8, "mp3", 16, 44100, year: 1998, genre: "Pop")
-            + album("DSD Gece", "İğneada Dörtlüsü", 6, "dsf", 1, 2822400, year: 2023, genre: "Caz")
-            + album("Çok Uzun Bir Albüm Adı Olan ve Hiç Bitmeyecek Gibi Görünen Albüm İsmi (Genişletilmiş Sürüm)", "Şükrü Ağaoğlu ve Çok Uzun İsimli Topluluğu", 14, "aiff", 16, 48000, year: 2012, genre: "Rock")
-            + album("Sessiz İğne", "Ayşe Gül", 9, "m4a", 24, 48000, year: 2016, genre: "Caz")
-    }
-
     static func runIfRequested() -> Bool {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { return false }
@@ -56,7 +38,10 @@ import FaemyrCore
             for _ in 0..<300 where !model.libraryReady || model.scanning { try? await Task.sleep(nanoseconds: 100_000_000) }
             // FAEMYR_SNAPSHOT_SYNTHETIC=1: a made-up library (no files; every format and quality tier, Turkish
             // characters, a very long title). Nothing is read or played.
-            if ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_SYNTHETIC"] != nil { model.library = Self.syntheticLibrary(); model.ui.showWaveforms = false; model.refresh() }
+            if let kind = ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_SYNTHETIC"] {
+                model.library = SnapshotScenario.library(kind); model.ui.showWaveforms = false; model.refresh()
+            }
+            L.missLogging = true
             if args.contains("--play"), let first = AlbumDiscs.order(model.library.filter { $0.albumKey == (model.library.first?.albumKey ?? "") }).first {
                 model.queue = AlbumDiscs.order(model.library.filter { $0.albumKey == first.albumKey }); model.queueIndex = 0; model.order.reset(model.queue.count, 0)
                 try? await model.play(first, start: 30)
@@ -76,8 +61,24 @@ import FaemyrCore
                     model.lyricLines = ["Işıklar akar camda", "Şehir uyurken biz yoldayız", "Bir şarkı kalır geriye", "Rüzgâr taşır sesimizi", "Sabaha kadar sürer bu yol"].enumerated().map { LyricLine(seconds: Double($0.offset * 4), text: $0.element) }
                     model.lyricActive = 1
                 }
-            case "settings", "tageditor", "taghistory", "coversearch": break
-            default: model.navigate(view)
+            case "settings", "tageditor", "taghistory", "coversearch", "mini", "mini-expanded", "menu-track", "menu-album", "playlisteditor", "playlisteditor-smart", "rawmetadata": break
+            default: if !view.hasPrefix("alert-") { model.navigate(view) }
+            }
+            let steps = args.indices.filter { args[$0] == "--do" && $0 + 1 < args.count }.map { args[$0 + 1] }
+            await SnapshotScenario.apply(steps, model)
+            func finish() {
+                let misses = L.takeMisses()
+                if !misses.isEmpty { try? misses.joined(separator: "\n").write(toFile: out + ".untranslated.txt", atomically: true, encoding: .utf8) }
+                model.audio.shutdown(); exit(0)
+            }
+            if let alert = SnapshotScenario.alert(view, model) {
+                alert.layout()
+                let w = alert.window; w.setFrameOrigin(NSPoint(x: -20000, y: -20000)); w.orderFrontRegardless()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                    v.cacheDisplay(in: v.bounds, to: rep); try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                }
+                finish()
             }
             if let sec = value("--section") { model.settingsSection = sec }
             if let q = value("--search") { model.search = q; model.searchFocused = true; model.updateSearchResults() }
@@ -85,11 +86,11 @@ import FaemyrCore
             let albumTracks = AlbumDiscs.order(model.library.filter { $0.albumKey == (model.library.first?.albumKey ?? "") })
             let root: AnyView
             switch view {
-            case "settings": root = AnyView(SettingsView(close: { _ in }, initialQuery: value("--settings-search") ?? "", initialJump: value("--jump") ?? "").environment(model).environment(EqualizerDraft(model)))
+            case "settings": root = AnyView(SettingsView(close: { _ in }, initialQuery: value("--settings-search") ?? "", initialJump: value("--jump") ?? "", initialAdvanced: args.contains("--advanced")).environment(model).environment(EqualizerDraft(model)))
             case "tageditor": root = AnyView(TagEditorView(tracks: args.contains("--single") ? Array(albumTracks.prefix(1)) : albumTracks, close: {}).environment(model).environment(\.theme, model.theme))
             case "taghistory": root = AnyView(TagHistoryView(close: {}).environment(model).environment(\.theme, model.theme))
             case "coversearch": root = AnyView(CoverSearchView(albumKey: albumTracks.first?.albumKey ?? "", album: albumTracks.first?.album ?? "", artist: albumTracks.first?.albumArtist ?? "", close: {}).environment(model).environment(\.theme, model.theme))
-            default: root = AnyView(MainWindowView().environment(model))
+            default: root = SnapshotScenario.root(view, model, size) ?? AnyView(MainWindowView().environment(model))
             }
             let host = NSHostingView(rootView: root.frame(width: size.width, height: size.height))
             host.frame = NSRect(origin: .zero, size: size)
@@ -103,8 +104,7 @@ import FaemyrCore
                 host.cacheDisplay(in: host.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
             }
-            model.audio.shutdown()
-            exit(0)
+            finish()
         }
         app.run()
         return true

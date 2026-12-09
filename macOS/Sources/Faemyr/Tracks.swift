@@ -8,10 +8,17 @@ struct TrackColumns {
     let favorite: Bool, number: Bool, artist: Bool, format: Bool, bitrate: Bool, waveform: Bool, duration: Bool
     let narrow: Bool
     let waveformWidth: CGFloat, artistWidth: CGFloat
+    /// The header's font size; a column is never narrower than its header (SF Pro is wider than Segoe UI, so
+    /// "Duration" did not fit the Windows 70 pt column and showed as "Dura…").
+    var headerSize: CGFloat = 14
     var numberWidth: CGFloat { narrow ? 36 : 45 }
-    var formatWidth: CGFloat { narrow ? 55 : 75 }
-    var durationWidth: CGFloat { narrow ? 60 : 70 }
-    var bitrateWidth: CGFloat { narrow ? 80 : 92 }
+    var formatWidth: CGFloat { max(narrow ? 55 : 75, Self.fit(tr("Biçim"), headerSize)) }
+    var durationWidth: CGFloat { max(narrow ? 60 : 70, Self.fit(tr("Süre"), headerSize)) }
+    var bitrateWidth: CGFloat { max(narrow ? 80 : 92, Self.fit("Bitrate", headerSize)) }
+    /// Text width plus the cell's 12 pt padding on each side.
+    static func fit(_ text: String, _ size: CGFloat) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width) + 24
+    }
 }
 
 struct TrackTable: View {
@@ -25,7 +32,7 @@ struct TrackTable: View {
             let p = theme.ui
             let cols = TrackColumns(favorite: p.showTrackFavorites, number: p.showTrackNumbers && model.view != "tracks", artist: p.showArtists && (!hero || p.artistsInAlbums), format: p.showFormats,
                                     bitrate: p.showBitrate && (hero || p.technicalColumnsEverywhere), waveform: p.showWaveforms && (hero || p.technicalColumnsEverywhere),
-                                    duration: p.showDurations, narrow: geo.size.width < 700, waveformWidth: (geo.size.width * 0.17).clamped(85, p.waveformMaximum), artistWidth: p.artistColumnWidth)
+                                    duration: p.showDurations, narrow: geo.size.width < 700, waveformWidth: (geo.size.width * 0.17).clamped(85, p.waveformMaximum), artistWidth: p.artistColumnWidth, headerSize: CGFloat(p.font(14)))
             let rowHeight = max(p.rowHeight, 25 * p.fontScale / 100 + 10) + (hero ? 6 : 0)
             let rows = model.trackRows
             let heroHeight = HeroHeader.height(theme)
@@ -91,7 +98,8 @@ struct TrackTable: View {
 /// Track list "glass": the blurred backdrop seen through a translucent surface.
 struct GlassBackdrop: View {
     @Environment(\.theme) var theme
-    @Environment(\.accessibilityReduceTransparency) var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) var systemReduceTransparency
+    var reduceTransparency: Bool { systemReduceTransparency || SystemA11y.forced("transparency") }
     var body: some View {
         // Reduce Transparency: a solid surface instead of the blurred glass.
         if reduceTransparency {
@@ -195,7 +203,8 @@ struct TrackRow: View {
 }
 
 struct PlayingIndicator: View {
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var systemReduceMotion
+    var reduceMotion: Bool { systemReduceMotion || SystemA11y.forced("motion") }
     let running: Bool
     let color: Color
     var body: some View {
@@ -289,7 +298,7 @@ struct TrackMenu: View {
         Button(tr(model.favorites.isAlbumFavorite(t.albumKey) ? "Albümü favorilerden çıkar" : "Albümü favorilere ekle")) { model.toggleAlbumFavorite(t.albumKey) }
         Divider()
         let sel = selection
-        Button(sel.count > 1 ? tr("Seçili ") + "\(sel.count)" + tr(" parçayı sıraya ekle") : tr("Sıraya ekle")) { model.enqueue(sel, next: false) }
+        Button(sel.count > 1 ? tr("Seçili ") + trc(sel.count, " parçayı sıraya ekle") : tr("Sıraya ekle")) { model.enqueue(sel, next: false) }
         Button(tr("Hemen sonra çal")) { model.enqueue(sel, next: true) }
         if let first = sel.first { Button(tr("Bu parçadan radyo başlat")) { Task { await model.startRadio(first) } } }
         if model.view == "album" || model.view == "playlist" {
@@ -329,12 +338,37 @@ struct HeroHeader: View {
     @Environment(\.theme) var theme
     static let anchor = "\u{1f}hero"
     static func height(_ theme: Theme) -> CGFloat { theme.ui.coverMaximum + 52 }
+    /// Actions go below the text on an album page under 850 pt (MainWindow.xaml.cs UpdateHeroLayout), and on a
+    /// playlist page whenever its five actions beside the text would leave the title under 160 pt: at the
+    /// minimum window size the title vanished and Play was cut off (walkthrough).
+    static func compact(view: String, width: CGFloat, coverMaximum: CGFloat, actionHeight: CGFloat) -> Bool {
+        if view == "album" { return width < 850 }
+        guard view == "playlist" else { return false }
+        let cover = (width * 0.32).clamped(206, coverMaximum)
+        let actions = 4 * actionHeight + 4 * 10 + 108
+        return width - 52 - cover - 22 - 20 - actions < 160
+    }
+    /// Stacked, a playlist's five actions may still be wider than the text column (532 pt at the minimum
+    /// window): Play then drops its label and becomes a round button like the others.
+    static func roundPlay(view: String, width: CGFloat, coverMaximum: CGFloat, actionHeight: CGFloat) -> Bool {
+        guard view == "playlist", compact(view: view, width: width, coverMaximum: coverMaximum, actionHeight: actionHeight) else { return false }
+        return width - 52 - (width * 0.32).clamped(206, coverMaximum) - 22 < 4 * actionHeight + 4 * 10 + 108
+    }
+    /// The cover: 32 % of the width between 206 pt and the user's maximum (Windows); with round Play the
+    /// playlist cover may go down to 180 pt so the row still fits at the 500 pt column minimum.
+    static func cover(view: String, width: CGFloat, coverMaximum: CGFloat, actionHeight: CGFloat) -> CGFloat {
+        let standard = (width * 0.32).clamped(206, coverMaximum)
+        guard roundPlay(view: view, width: width, coverMaximum: coverMaximum, actionHeight: actionHeight) else { return standard }
+        return min(standard, max(180, width - 52 - 22 - actionsWidth(roundPlay: true, actionHeight: actionHeight)))
+    }
+    /// The widest the action row gets, for the check: four round buttons and Play (round or labelled).
+    static func actionsWidth(roundPlay: Bool, actionHeight: CGFloat) -> CGFloat { 4 * actionHeight + 4 * 10 + (roundPlay ? actionHeight : 108) }
     var body: some View {
         GeometryReader { geo in
             let ui = theme.ui
             let width = geo.size.width
-            let cover = (width * 0.32).clamped(206, ui.coverMaximum)
-            let compact = model.view == "album" && width < 850
+            let cover = Self.cover(view: model.view, width: width, coverMaximum: ui.coverMaximum, actionHeight: ui.albumActionHeight)
+            let compact = Self.compact(view: model.view, width: width, coverMaximum: ui.coverMaximum, actionHeight: ui.albumActionHeight)
             HStack(alignment: compact ? .center : .bottom, spacing: 0) {
                 coverView.frame(width: cover, height: cover)
                 VStack(alignment: .leading, spacing: 0) {
@@ -342,11 +376,11 @@ struct HeroHeader: View {
                     Text(model.view == "album" ? tr("ALBÜM") : tr("ÇALMA LİSTESİ")).font(theme.font(12, .semibold))
                     Text(title).font(theme.font(ui.albumTitleSize, .bold)).lineLimit(3).minimumScaleFactor(0.45).padding(.top, 12).padding(.bottom, 14)
                     summary
-                    if compact { tools.padding(.top, 16) }
+                    if compact { tools(roundPlay: Self.roundPlay(view: model.view, width: width, coverMaximum: ui.coverMaximum, actionHeight: ui.albumActionHeight)).padding(.top, 16) }
                 }
                 .padding(.leading, 22)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !compact { tools.padding(.leading, 20) }
+                if !compact { tools(roundPlay: false).padding(.leading, 20) }
             }
             .padding(26)
             .frame(width: width, height: geo.size.height, alignment: .bottomLeading)
@@ -378,16 +412,16 @@ struct HeroHeader: View {
             let year = { () -> String in var y = first.fields.first { $0.key.uppercased().hasSuffix("/ DATE") || $0.key.uppercased().hasSuffix("/ YEAR") }?.value ?? ""; if y.count > 4 { y = String(y.prefix(4)) }; return y }()
             let total = album.reduce(0) { $0 + $1.seconds }
             let hours = Int(total / 3600), minutes = Int(total.truncatingRemainder(dividingBy: 3600) / 60)
-            let suffix = (year.isEmpty ? "" : " · " + year) + " · \(album.count)" + tr(" parça · ") + (hours >= 1 ? "\(hours)" + tr(" sa. ") : "") + "\(minutes)" + tr(" dk.")
+            let suffix = (year.isEmpty ? "" : " · " + year) + " · " + trc(album.count, " parça · ") + (hours >= 1 ? "\(hours)" + tr(" sa. ") : "") + "\(minutes)" + tr(" dk.")
             ArtistLinks(names: first.albumArtist, suffix: suffix, size: 15, color: theme.muted)
         } else if let p = model.currentPlaylist {
             let songs = model.trackRows
-            Text((p.description.isEmpty ? "" : p.description + "\n") + "\(songs.count)" + tr(" parça · ") + "\(Int(songs.reduce(0) { $0 + $1.seconds } / 60))" + tr(" dk.") + (songs.count < p.tracks.count && p.smartQuery == nil ? " · \(p.tracks.count - songs.count)" + tr(" parça arşivde bulunamadı") : ""))
+            Text((p.description.isEmpty ? "" : p.description + "\n") + trc(songs.count, " parça · ") + "\(Int(songs.reduce(0) { $0 + $1.seconds } / 60))" + tr(" dk.") + (songs.count < p.tracks.count && p.smartQuery == nil ? " · " + trc(p.tracks.count - songs.count, " parça arşivde bulunamadı") : ""))
                 .font(theme.font(15)).foregroundStyle(theme.muted)
         }
     }
 
-    @ViewBuilder var tools: some View {
+    @ViewBuilder func tools(roundPlay: Bool) -> some View {
         // v0.10.55: 40 px round glass buttons and a compact Play pill; the format box above is a glass pill of
         // the same height with a metal rim by resolution tier (QualityPlate.cs).
         let h = theme.ui.albumActionHeight
@@ -395,7 +429,7 @@ struct HeroHeader: View {
             if model.view == "album" && theme.ui.showAlbumQuality {
                 let q = AlbumAudioInfo.from(album)
                 // Increased contrast (macOS accessibility) keeps the plain outline, like Windows high contrast.
-                let tier = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? QualityTier.none : QualityTier.of(album)
+                let tier = SystemA11y.increaseContrast ? QualityTier.none : QualityTier.of(album)
                 QualityPill(text: q.text, tier: tier, height: h)
                     .help(q.details + (tier == .none ? "" : "\n" + tier.description))
                     .accessibilityLabel(q.text + (tier == .none ? "" : ", " + tier.name))
@@ -418,8 +452,8 @@ struct HeroHeader: View {
                     let songs = model.trackRows
                     if !songs.isEmpty { Task { await model.startFromView(songs[model.shuffle ? Int.random(in: 0..<songs.count) : 0]) } }
                 } label: {
-                    HStack(spacing: 8) { Icon(name: "play", size: 17, color: theme.onAccent); Text(tr("Oynat")).font(theme.font(14, .semibold)).foregroundStyle(theme.onAccent) }
-                        .padding(.leading, 18).padding(.trailing, 22).frame(minWidth: 108, minHeight: h, maxHeight: h)
+                    HStack(spacing: 8) { Icon(name: "play", size: 17, color: theme.onAccent); if !roundPlay { Text(tr("Oynat")).font(theme.font(14, .semibold)).foregroundStyle(theme.onAccent) } }
+                        .padding(.leading, roundPlay ? 0 : 18).padding(.trailing, roundPlay ? 0 : 22).frame(minWidth: roundPlay ? h : 108, minHeight: h, maxHeight: h)
                 }
                 .buttonStyle(TransportStyle(size: 0, radius: h / 2, fill: theme.accent)).fixedSize()
                 .help(tr("Oynat"))
@@ -509,7 +543,7 @@ struct ArtistHero: View {
                     if model.artistPhotoPath == nil { Text(tr("SANATÇI")).font(theme.font(11, .semibold)).foregroundStyle(.white.opacity(0.87)) }
                     Text(model.artistName).font(theme.font(54, .bold)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.5).padding(.top, 8).padding(.bottom, 9)
                     if model.artistPhotoPath == nil {
-                        Text("\(Set(tracks.map(\.albumKey)).count)" + tr(" albüm · ") + "\(tracks.count)" + tr(" parça")).font(theme.font(14)).foregroundStyle(.white.opacity(0.87))
+                        Text(trc(Set(tracks.map(\.albumKey)).count, " albüm · ") + trc(tracks.count, " parça")).font(theme.font(14)).foregroundStyle(.white.opacity(0.87))
                     }
                 }
             }

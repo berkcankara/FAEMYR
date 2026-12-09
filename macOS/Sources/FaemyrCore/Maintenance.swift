@@ -224,6 +224,9 @@ public struct BackupInfo: Identifiable, Sendable {
     public let path: String, created: Date, version: String, reason: String, bytes: Int64
     /// Made by the Windows app: only path-free files are restored from it (see DataBackup.portableFiles).
     public var fromWindows = false
+    public init(path: String, created: Date, version: String, reason: String, bytes: Int64, fromWindows: Bool = false) {
+        self.path = path; self.created = created; self.version = version; self.reason = reason; self.bytes = bytes; self.fromWindows = fromWindows
+    }
 }
 
 /// Daily compressed copies of what cannot be rebuilt from the music files: the library database (ratings, play counts),

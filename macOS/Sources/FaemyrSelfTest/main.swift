@@ -562,9 +562,12 @@ do {
             let p = Themes.resolve(theme: id, appearance: AppearancePreferences()), q = Themes.increasedContrast(p)
             let before = ratio(p["Muted"], p["Canvas"]), after = ratio(q["Muted"], q["Canvas"])
             ok = ok && after > before && after >= 4.5 && q["Accent"] == p["Accent"] && q["Canvas"] == p["Canvas"] && ["GlassSurface", "HeaderSurface", "AlternateSurface"].allSatisfy { q.colors[$0] == nil || q[$0].a == 255 }
-            notes.append(id + String(format: " %.1f→%.1f", before, after))
+            // Rows keep readable text: an alternate row stays close to the list backdrop, never a different
+            // brightness class (walkthrough: solid black rows in the light theme).
+            ok = ok && ratio(q["Ink"], q["AlternateSurface"]) >= 7 && ratio(q["AlternateSurface"], q["GlassSurface"]) < 1.3
+            notes.append(id + String(format: " %.1f→%.1f, row text %.1f", before, after, ratio(q["Ink"], q["AlternateSurface"])))
         }
-        check(ok, "Increase Contrast: secondary text reaches at least 4.5:1 on the canvas in every theme, surfaces solid, accent kept (" + notes.joined(separator: ", ") + ")")
+        check(ok, "Increase Contrast: secondary text reaches at least 4.5:1 on the canvas in every theme, surfaces solid, rows readable, accent kept (" + notes.joined(separator: ", ") + ")")
     }
     check(QualityTier.of([t("flac", 24, 192000), t("flac", 16, 44100)]) == .bronze, "mixed album shows the lowest tier")
 }
@@ -1132,5 +1135,47 @@ for path in CommandLine.arguments.dropFirst() {
         for t in tracks { print("•", t.title, "|", t.artist, "|", t.album, "|", t.quality, "|", t.duration, "|", t.bitRateLabel, "| cover:", t.cover.fileExists, "| fields:", t.fields.count) }
     } catch { failures += 1; print("FAIL:", path, error.localizedDescription) }
 }
+// English counts of one are singular (walkthrough: "1 albums · 10 tracks", "1 folders", "1 plays").
+do {
+    L.apply("en"); defer { L.apply("tr") }
+    check(trn("{0:N0} albüm · {1:N0} parça", 1, 10) == "1 album · 10 tracks", "English: 1 album · 10 tracks (\(trn("{0:N0} albüm · {1:N0} parça", 1, 10)))")
+    check(trn("{0:N0} albüm · {1:N0} parça", 11, 1) == "11 albums · 1 track", "English: 11 albums · 1 track, the 11 stays plural")
+    check(trn("{0:N0} klasör", 1) == "1 folder" && trn("{0:N0} klasör", 21) == "21 folders", "English: 1 folder, 21 folders")
+    check(trc(1, " favori parça · ") == "1 favorite track · " && trc(2, " parça sırada") == "2 tracks queued", "English: favorite track, tracks queued")
+    check(trc(1, " kanal") == "1 channel" && trc(2, " kanal") == "2 channels", "English: a mono quality line says 1 channel")
+    check(L.singularized("1.1 tracks · 0,1 albums") == "1.1 tracks · 0,1 albums", "English: decimals keep the plural")
+    L.apply("tr")
+    check(trc(1, " parça") == "1 parça" && trn("{0:N0} albüm · {1:N0} parça", 1, 1) == "1 albüm · 1 parça", "Turkish counts unchanged")
+}
+
+// Every Turkish text the macOS app shows through tr/trn/trf/trc/button has an English entry (walkthrough:
+// "Yazıları sıfırla" and "Düzeni sıfırla" stayed Turkish in English).
+do {
+    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    let turkish = Set("çğıöşüÇĞİÖŞÜ")
+    let literal = try! NSRegularExpression(pattern: #""((?:[^"\\]|\\.)*)""#)
+    let call = try! NSRegularExpression(pattern: #"\b(tr|trn|trf|trc|button)\("#)
+    let internalOnly: Set<String> = ["Oluşturulamadı"]   // a prefix compared in code, never shown
+    var missing: [String] = []
+    for folder in ["Faemyr", "FaemyrCore"] {
+        let dir = sources.appendingPathComponent(folder)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".swift") && !name.hasSuffix("Check.swift") && !name.hasPrefix("Snapshot") {
+            let text = (try? String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)) ?? ""
+            for (i, line) in text.components(separatedBy: "\n").enumerated() {
+                let ns = line as NSString
+                guard call.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) != nil, !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
+                for m in literal.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
+                    let raw = ns.substring(with: m.range(at: 1))
+                    guard !raw.contains("\\("), raw.contains(where: { turkish.contains($0) }), !internalOnly.contains(raw) else { continue }
+                    let key = raw.replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\n", with: "\n")
+                    let parts = key.replacingOccurrences(of: #"\{\d?(:N0)?\}"#, with: "\u{1f}", options: .regularExpression).components(separatedBy: "\u{1f}").filter { !$0.isEmpty }
+                    if L.inEnglish(key) == key && parts.contains(where: { L.inEnglish($0) == $0 && $0.contains(where: { turkish.contains($0) }) }) { missing.append("\(name):\(i + 1) \(key)") }
+                }
+            }
+        }
+    }
+    check(missing.isEmpty, "every Turkish label in the macOS sources has English" + (missing.isEmpty ? "" : ": " + missing.prefix(8).joined(separator: " | ")))
+}
+
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILURE(S)")
 exit(failures == 0 ? 0 : 1)

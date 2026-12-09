@@ -5,7 +5,8 @@ import FaemyrCore
 
 struct MainWindowView: View {
     @Environment(AppModel.self) var model
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.accessibilityReduceMotion) var systemReduceMotion
+    var reduceMotion: Bool { systemReduceMotion || SystemA11y.forced("motion") }
     @FocusState private var pane: Pane?
     func hidden(_ k: String) -> Bool { (ProcessInfo.processInfo.environment["FAEMYR_SNAPSHOT_HIDE"] ?? "").contains(k) }
     var body: some View {
@@ -205,6 +206,8 @@ struct PreviewNotice: View {
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(RoundedRectangle(cornerRadius: theme.buttonRadius, style: .continuous).strokeBorder(theme.line, lineWidth: 1))
         .help(tr("Faemyr'ın macOS sürümü hâlâ geliştirme aşamasında. Bazı özellikler eksik olabilir veya beklenmedik davranabilir."))
+        // One element for VoiceOver: "macOS preview, In development".
+        .accessibilityElement(children: .ignore).accessibilityLabel(tr("macOS önizleme")).accessibilityValue(tr("Geliştirme aşamasında"))
     }
 }
 
@@ -258,24 +261,41 @@ struct Sidebar: View {
         // The settings window is modeless: keep highlighting the page that is open behind it (0.10.54).
         switch model.view { case "artists", "artist": return "artists"; case "tracks": return "tracks"; case "favorites": return "favorites"; case "playlists", "playlist": return "playlists"; case "queue": return "queue"; case "stats": return "stats"; case "browse": return "browse"; default: return "albums" }
     }
-    var body: some View {
-        let side = ((theme.ui.sidebarWidth - 156) / 2).clamped(12, 22)
+    var settingsButton: some View {
+        NavButton(icon: "settings", title: tr("Ayarlar"), active: activeKey == "settings") { model.showSettings = true }
+    }
+    var rail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(tr("KOLEKSİYON")).font(theme.font(10)).foregroundStyle(theme.muted).padding(.bottom, 16)
-                    ForEach([("albums", "album", "Albümler"), ("artists", "artist", "Sanatçılar"), ("tracks", "music", "Tüm parçalar"), ("favorites", "heart", "Favoriler"), ("playlists", "playlist", "Çalma listeleri"), ("queue", "queue", "Çalma kuyruğu"), ("browse", "browse", "Göz at"), ("stats", "stats", "İstatistikler")], id: \.0) { key, icon, title in
-                        if !theme.ui.hiddenNavigation.contains(key) {
-                            NavButton(icon: icon, title: tr(title), active: activeKey == key) { model.navigate(key) }
-                                .padding(.bottom, theme.ui.navigationGap)
-                        }
-                    }
+            Text(tr("KOLEKSİYON")).font(theme.font(10)).foregroundStyle(theme.muted).padding(.bottom, 16)
+            ForEach([("albums", "album", "Albümler"), ("artists", "artist", "Sanatçılar"), ("tracks", "music", "Tüm parçalar"), ("favorites", "heart", "Favoriler"), ("playlists", "playlist", "Çalma listeleri"), ("queue", "queue", "Çalma kuyruğu"), ("browse", "browse", "Göz at"), ("stats", "stats", "İstatistikler")], id: \.0) { key, icon, title in
+                if !theme.ui.hiddenNavigation.contains(key) {
+                    NavButton(icon: icon, title: tr(title), active: activeKey == key) { model.navigate(key) }
+                        .padding(.bottom, theme.ui.navigationGap)
                 }
             }
-            .scrollIndicators(.never)
-            Spacer(minLength: 0)
-            PreviewNotice().padding(.bottom, 10)
-            NavButton(icon: "settings", title: tr("Ayarlar"), active: activeKey == "settings") { model.showSettings = true }
+        }
+    }
+    var body: some View {
+        let side = ((theme.ui.sidebarWidth - 156) / 2).clamped(12, 22)
+        // The preview notice is macOS-only: it shows when the whole rail fits above it; on a short window
+        // (720 pt, the minimum) it steps aside rather than cutting "Statistics" off under it (walkthrough).
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+                rail
+                Spacer(minLength: 0)
+                PreviewNotice().padding(.bottom, 10)
+                settingsButton
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                rail
+                Spacer(minLength: 0)
+                settingsButton
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView { rail }.scrollIndicators(.automatic)
+                Spacer(minLength: 0)
+                settingsButton
+            }
         }
         .padding(EdgeInsets(top: 22, leading: max(4, side - 8), bottom: 14, trailing: max(4, side - 8)))
         .accentPanel(theme.c("ModuleSidebarSurface"), rim: theme.c("SidebarFrameAccent"), radius: theme.panelRadius)

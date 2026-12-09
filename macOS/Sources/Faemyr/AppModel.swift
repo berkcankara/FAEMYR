@@ -181,7 +181,7 @@ final class AppModel {
     }
     /// The palette with the system's Increase Contrast applied (re-applied when the display options change).
     static func systemAdjusted(_ p: Palette) -> Palette {
-        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? Themes.increasedContrast(p) : p
+        SystemA11y.increaseContrast ? Themes.increasedContrast(p) : p
     }
     func saveInterface() { ui.save() }
 
@@ -458,7 +458,7 @@ final class AppModel {
         let profile = view == "artist"
         let albumCount = Set(library.map(\.albumKey)).count
         let hours = library.reduce(0) { $0 + $1.seconds } / 3600
-        libraryStats = numberText(library.count) + tr(" parça · ") + numberText(albumCount) + tr(" albüm · ") + trimmedNumber(hours, 1) + tr(" saat müzik")
+        libraryStats = trc(library.count, " parça · ", grouped: true) + trc(albumCount, " albüm · ", grouped: true) + trimmedNumber(hours, 1) + tr(" saat müzik")
         showCollectionEmpty = false; showEmptyPlaylistCreate = false
         trackRows = []
 
@@ -517,16 +517,21 @@ final class AppModel {
             }
             if favoriteTracks { result = result.filter { favorites.isTrackFavorite($0.path) } }
             trackRows = result
+            // MainWindow.xaml.cs: a browsed genre, year, composer or folder counts its own tracks, not the library's.
+            if view == "browse" {
+                let hours = result.reduce(0) { $0 + $1.seconds } / 3600
+                libraryStats = (browseTab == "folder" ? browseValue + " · " : "") + trc(result.count, " parça · ", grouped: true) + trc(Set(result.map(\.albumKey)).count, " albüm · ", grouped: true) + trimmedNumber(hours, 1) + tr(" saat müzik")
+            }
             discGrouped = albumSongs != nil && AlbumDiscs.multiple(albumSongs!)
             if isHero { for t in result { if ui.showWaveforms && waveforms[t.path] == nil { waveformQueue.enqueue(t, urgent: true) } } }
             pageTitle = view == "browse" ? browseName : favoriteTracks ? tr("Favoriler") : view == "queue" ? tr("Çalma kuyruğu") : view == "album" ? (albumSongs?.first?.album ?? tr("Albüm")) : view == "playlist" ? (currentPlaylist?.name ?? tr("Çalma listesi")) : tr("Tüm parçalar")
-            sectionTitle = view == "queue" ? (radio != nil ? trn("Radyo · “{0}” ve benzerleri · {1} parça sırada", radio!.origin.title, queue.count) : "\(queue.count)" + tr(" parça sırada")) : ""
+            sectionTitle = view == "queue" ? (radio != nil ? trn("Radyo · “{0}” ve benzerleri · {1} parça sırada", radio!.origin.title, queue.count) : trc(queue.count, " parça sırada")) : ""
             if favoriteTracks && result.isEmpty { showEmpty(query.isEmpty ? tr("Henüz favori parça yok.") : tr("Parça bulunamadı."), tr("Bir parçanın yanındaki kalbe tıklayarak veya sağ tık menüsünden favorilerine ekleyebilirsin.")) }
             if view == "tracks" && result.isEmpty && !library.isEmpty { showEmpty(tr("Eşleşen parça yok."), tr("Aramanı veya yıldız filtresini değiştirebilirsin.")) }
             if view == "playlist" && result.isEmpty { showCollectionEmpty = true; emptyTitle = tr("Bu liste müziğini bekliyor."); emptyHint = tr("Albümlerde veya tüm parçalarda bir parçaya sağ tıkla; “Çalma listesine ekle” menüsünden bu listeyi seç.") }
         }
         if view == "favorites" {
-            libraryStats = "\(library.filter { favorites.isTrackFavorite($0.path) }.count)" + tr(" favori parça · ") + "\(Set(library.filter { favorites.isAlbumFavorite($0.albumKey) }.map(\.albumKey)).count)" + tr(" favori albüm")
+            libraryStats = trc(library.filter { favorites.isTrackFavorite($0.path) }.count, " favori parça · ") + trc(Set(library.filter { favorites.isAlbumFavorite($0.albumKey) }.map(\.albumKey)).count, " favori albüm")
         }
         updateNextTrack()
         revision &+= 1
@@ -870,7 +875,7 @@ final class AppModel {
             order.reset(queue.count, queueIndex)
         }
         audio.cancelPreload()
-        status = playNext ? tr("Hemen sonra çalacak: ") + "\(tracks.count)" + tr(" parça") : "\(tracks.count)" + tr(" parça sıraya eklendi.")
+        status = playNext ? tr("Hemen sonra çalacak: ") + trc(tracks.count, " parça") : trc(tracks.count, " parça sıraya eklendi.")
         if view == "queue" { refresh() }; updateNextTrack(); saveSession()
     }
     func removeFromQueue(_ paths: Set<String>) {
@@ -1190,10 +1195,12 @@ final class AppModel {
         for t in tracks where known.insert(t.path.lowercased()).inserted { p.tracks.append(t.path) }
         savePlaylists(); refresh()
     }
-    func deletePlaylist(_ p: LocalPlaylist) {
+    static func deletePlaylistConfirmation(_ p: LocalPlaylist) -> NSAlert {
         let a = NSAlert(); a.messageText = tr("Çalma listesini sil"); a.informativeText = trf("“{}” çalma listesi silinsin mi? Müzik dosyaların korunur.", p.name)
-        a.addButton(withTitle: tr("Sil")); a.addButton(withTitle: tr("Vazgeç"))
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        a.addButton(withTitle: tr("Sil")); a.addButton(withTitle: tr("Vazgeç")); return a
+    }
+    func deletePlaylist(_ p: LocalPlaylist) {
+        guard Self.deletePlaylistConfirmation(p).runModal() == .alertFirstButtonReturn else { return }
         playlists.removeAll { $0 === p }; savePlaylists(); view = "playlists"; refresh()
     }
 

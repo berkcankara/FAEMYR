@@ -6,9 +6,11 @@ import FaemyrCore
 
 @MainActor enum PlaylistEditor {
     static var windows: [NSWindow] = []
+    /// Big enough to show every control of the form unscrolled, the smart rule's "Filter examples" included.
+    static func size(smart: Bool) -> NSSize { smart ? NSSize(width: 620, height: 790) : NSSize(width: 550, height: 650) }
     static func open(_ model: AppModel, existing: LocalPlaylist?, smart: Bool, initial: [Track] = []) {
         let draft = existing?.copy() ?? { let p = LocalPlaylist(); p.name = ""; if smart { p.smartQuery = "plays:0" }; return p }()
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: smart ? 620 : 550, height: smart ? 730 : 650), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size(smart: smart)), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true; w.isReleasedWhenClosed = false
         w.title = smart ? (existing == nil ? tr("Akıllı çalma listesi oluştur") : tr("Akıllı listeyi düzenle")) : (existing == nil ? tr("Çalma listesi oluştur") : tr("Çalma listesini düzenle"))
         w.contentView = NSHostingView(rootView: PlaylistEditorView(draft: draft, existing: existing, smart: smart, initial: initial, title: w.title) { [weak w] in
@@ -38,7 +40,7 @@ struct PlaylistEditorView: View {
     var preview: (String, Bool) {
         var e = ""; let m = TrackQuery.compile(query, model.listening, &e)
         if !e.isEmpty { return (e, false) }
-        return (tr("Şu an ") + "\(model.library.filter(m).count)" + tr(" parça eşleşiyor."), true)
+        return (tr("Şu an ") + trc(model.library.filter(m).count, " parça eşleşiyor."), true)
     }
 
     var body: some View {
@@ -67,7 +69,8 @@ struct PlaylistEditorView: View {
                     FTextField(placeholder: tr("Liste adı"), text: $name).padding(.bottom, 12)
                     if smart {
                         Text(tr("Hazır kural"))
-                        FPicker(items: Array(smartPresets.indices.dropFirst()), label: { smartPresets[$0].name }, selection: Binding(get: { smartPresets.firstIndex { $0.query == query } ?? 1 }, set: { i in
+                        // A hand-written rule matches no preset: leave the picker blank, as the Windows ComboBox does.
+                        FPicker(items: Array(smartPresets.indices.dropFirst()), label: { $0 < 0 ? "" : smartPresets[$0].name }, selection: Binding(get: { smartPresets.firstIndex { $0.query == query } ?? -1 }, set: { i in
                             query = smartPresets[i].query; sort = smartPresets[i].sort; if name.trimmingCharacters(in: .whitespaces).isEmpty { name = smartPresets[i].name }
                         }))
                         Text(tr("Filtre koşulları")).padding(.top, 8)

@@ -651,6 +651,20 @@ do {
     check(try UpdateChecker.choose(afterOne, current: "1.0.1", allowPrerelease: false, arch: "arm64") == nil, "update: a 1.0.1 final build sees nothing newer that is final")
     check(UpdateChecker.preReleaseTag("macos-v1.0.2-beta") && UpdateChecker.preReleaseTag("macos-v1.0.3-RC.1") && UpdateChecker.preReleaseTag("macos-v0.10.55-preview")
           && !UpdateChecker.preReleaseTag("macos-v1.0.1") && !UpdateChecker.preReleaseTag("v1.0.0"), "update: pre-release tag names are recognised")
+    // Title-bar badge: shown only for a newer release the user has not skipped; a final build never shows it
+    // for a pre-release, and nothing is shown when the check found nothing.
+    do {
+        func badge(_ found: String?, _ stored: String? = nil, skipped: String? = nil, pre: Bool = false) -> String? {
+            UpdateChecker.badgeVersion(found: found, stored: stored, skipped: skipped, current: "1.0.0", allowPrerelease: pre)
+        }
+        check(badge("1.0.1") == "1.0.1" && badge(nil, "1.0.1") == "1.0.1", "update badge: a newer final release (just found or remembered) shows the badge")
+        check(badge(nil) == nil && badge("1.0.0") == nil && badge("0.10.55") == nil && badge(nil, "0.10.55") == nil,
+              "update badge: hidden with no update, the same version or an older one")
+        check(badge("1.0.1", skipped: "1.0.1") == nil && badge("1.0.2", skipped: "1.0.1") == "1.0.2", "update badge: a skipped version is hidden, a later one shows again")
+        check(badge(nil, "1.0.2-beta") == nil && badge(nil, "1.0.2-beta", pre: true) == "1.0.2-beta", "update badge: a final build ignores a pre-release version; a preview build would show it")
+        let finalOffer = try UpdateChecker.choose(afterOne, current: "1.0.0", allowPrerelease: false, arch: "arm64")
+        check(badge(finalOffer?.version) == "1.0.1", "update badge: with the release list above, a 1.0.0 build shows the badge for 1.0.1 only")
+    }
     // The shipped Info.plist is the 1.0.0 final: build.sh reads the version from it and FaemyrPreview decides the channel.
     do {
         let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")

@@ -144,6 +144,14 @@ public enum UpdateChecker {
         return Array(parts.prefix(3))
     }
     public static func isNewer(_ a: [Int], than b: [Int]) -> Bool { a.lexicographicallyPrecedes(b) == false && a != b }
+    /// The version the title-bar badge offers, or nil to hide it: only a release newer than this build that the
+    /// user has not skipped. Final builds only ever store final releases (check() skips pre-releases); a version
+    /// that still names one ("1.0.2-beta") is ignored as well, so the badge appears only for a newer final release.
+    public static func badgeVersion(found: String?, stored: String?, skipped: String?, current: String = AppBrand.version, allowPrerelease: Bool = currentIsPreview) -> String? {
+        guard let v = found ?? stored, v != skipped, allowPrerelease || !preReleaseTag(v),
+              let a = parse(v), let b = parse(current), isNewer(a, than: b) else { return nil }
+        return v
+    }
     static func ownDownload(_ url: String) -> Bool {
         url.lowercased().hasPrefix("https://github.com/" + repository.split(separator: "/")[0].lowercased() + "/")
     }

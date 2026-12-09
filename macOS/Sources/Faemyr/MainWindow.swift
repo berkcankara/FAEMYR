@@ -125,11 +125,8 @@ struct TitleBar: View {
                 .background(GeometryReader { g in Color.clear.onAppear { model.searchBoxFrame = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { model.searchBoxFrame = g.frame(in: .global) } })
                 Spacer(minLength: 16)
                 if let v = model.availableUpdate {
-                    Button { model.settingsSection = "maintenance"; model.showSettings = true } label: {
-                        Text(trn("Faemyr {0} hazır", v)).font(theme.font(12, .semibold)).foregroundStyle(theme.onAccent)
-                            .padding(.horizontal, 10).frame(height: 24).background(Capsule().fill(theme.accent))
-                    }
-                    .buttonStyle(.plain).help(tr("Bakım ayarlarında güncellemeyi gör")).padding(.trailing, 10)
+                    UpdateBadge(version: v) { model.settingsSection = "maintenance"; model.showSettings = true }
+                        .padding(.trailing, 10)
                 }
                 Button { togglePanel() } label: {
                     Image(systemName: "sidebar.right").font(.system(size: 15, weight: .regular)).foregroundStyle(theme.c("CaptionInk"))
@@ -504,5 +501,37 @@ struct SearchResultRow: View {
         .padding(.vertical, 1)
         .onHover { hover = $0 }
         .help(row.title + "\n" + row.detail)
+    }
+}
+
+/// Top-bar badge shown only while a newer final release is available (TopBar.cs, Windows 1.0.0): a short
+/// "Update available" accent pill with a download glyph; the version is in the tooltip and the VoiceOver name.
+/// Clicking it opens Settings → Maintenance.
+struct UpdateBadge: View {
+    let version: String
+    let open: () -> Void
+    @Environment(\.theme) private var theme
+    @Local private var hovering = false
+    static var label: String { tr("Güncelleme mevcut") }
+    static func tooltip(_ v: String) -> String { trn("Faemyr {0} hazır · ayrıntılar için tıkla", v) }
+    static func accessibilityName(_ v: String) -> String { trn("Güncelleme mevcut: Faemyr {0}", v) }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down.to.line").font(.system(size: 11.5, weight: .semibold))
+                Text(Self.label).font(theme.font(12.5, .semibold)).lineLimit(1).fixedSize()
+            }
+            .foregroundStyle(theme.onAccent)
+            .padding(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 14))
+            .frame(minHeight: 26)
+            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(theme.accent))
+            .opacity(hovering ? 0.88 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(Self.tooltip(version))
+        .accessibilityLabel(Self.accessibilityName(version))
     }
 }

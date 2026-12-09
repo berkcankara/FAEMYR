@@ -18,7 +18,6 @@
   "Atlanan sürüm: {0}": "Skipped version: {0}",
   "Açılış": "Startup",
   "Bakım": "Maintenance",
-  "Bakım ayarlarında güncellemeyi gör": "See the update in Maintenance settings",
   "Bir geri yükleme bekliyor; Faemyr yeniden açıldığında uygulanacak.": "A restore is waiting; it is applied when Faemyr opens again.",
   "Boşluk": "Space",
   "Bu alanda Faemyr'e özel bir değer yok.": "This field has no Faemyr-only value.",
@@ -58,7 +57,6 @@
   "Faemyr güncel.": "Faemyr is up to date.",
   "Faemyr indirildiği yerden açıldı. macOS bu durumda verdiğin klasör izinlerini her açılışta yeniden sorabilir. Faemyr'ı kapatıp Finder'da Uygulamalar klasörüne sürükle, sonra oradan aç; izinleri bir kez vermen yeter.": "Faemyr was opened from where it was downloaded. In this case macOS may ask for folder access again on every launch. Quit Faemyr, drag it into the Applications folder in Finder and open it from there; you only need to grant access once.",
   "Faemyr lisansı": "Faemyr licence",
-  "Faemyr {0} hazır": "Faemyr {0} is ready",
   "Faemyr {0} kullanılabilir.": "Faemyr {0} is available.",
   "Faemyr'de değiştirildi": "Changed in Faemyr",
   "Faemyr'ı Uygulamalar klasörüne taşı": "Move Faemyr to the Applications folder",
@@ -181,5 +179,8 @@
   "Şarkı sözü yanıtı çok büyük.": "The lyrics response is too large.",
   "“": "Delete the playlist “",
   "“{0}” için ayar bulunamadı.": "No setting found for “{0}”.",
-  "” çalma listesi silinsin mi? Müzik dosyaların korunur.": "”? Your music files are kept."
+  "” çalma listesi silinsin mi? Müzik dosyaların korunur.": "”? Your music files are kept.",
+  "Güncelleme mevcut": "Update available",
+  "Faemyr {0} hazır · ayrıntılar için tıkla": "Faemyr {0} is ready · click for details",
+  "Güncelleme mevcut: Faemyr {0}": "Update available: Faemyr {0}"
 }

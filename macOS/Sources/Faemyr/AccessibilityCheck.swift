@@ -93,6 +93,27 @@ import FaemyrCore
             check(found.buttons > 5 && found.unnamed.isEmpty, "VoiceOver: every button has a name — fullscreen with visualizer (\(found.buttons) buttons)" + (found.unnamed.isEmpty ? "" : ":\n    " + found.unnamed.joined(separator: "\n    ")))
             window.orderOut(nil)
         }
+        // The update badge: absent without a newer release; with one, a short "Update available" pill in the top
+        // bar whose VoiceOver name carries the version (Windows 1.0.0 badge).
+        model.navigate("albums")
+        for offered in [false, true] {
+            model.update = offered ? UpdateInfo(version: "9.9.9", tag: "macos-v9.9.9", pageURL: "", assetURL: nil, assetName: nil, assetBytes: 0, sumsURL: nil, prerelease: false) : nil
+            let (window, host) = host(MainWindowView().environment(model), NSSize(width: 1120, height: 720)); await settle()
+            var found = Found(); walk(host, &found, "update badge")
+            let name = UpdateBadge.accessibilityName("9.9.9")
+            let any = found.names.contains { $0.hasPrefix(UpdateBadge.label) }
+            if offered {
+                let f = found.frames[name] ?? .zero
+                check(model.availableUpdate == "9.9.9" && f.height >= 24 && f.height <= 30 && f.width >= 100 && f.width <= 200 && window.frame.contains(f),
+                      "update badge: shown in the top bar as a pill (\(Int(f.width))×\(Int(f.height)) pt), VoiceOver name \"\(name)\"")
+            } else {
+                check(model.availableUpdate == nil && !any, "update badge: hidden when there is no newer release")
+            }
+            window.orderOut(nil)
+        }
+        model.update = nil
+        check(!UpdateBadge.label.contains("9") && UpdateBadge.tooltip("9.9.9").contains("9.9.9"), "update badge: the label has no version number; the tooltip has it")
+
         // The sidebar at the minimum window size (1120×720) and the default height: every page button sits
         // fully above Settings (walkthrough: "Statistics" was half hidden at 720 pt).
         for height in [720.0, 900.0] {

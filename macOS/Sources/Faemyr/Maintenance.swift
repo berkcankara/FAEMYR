@@ -23,9 +23,7 @@ extension AppModel {
     /// A newer macOS release that the user has not skipped.
     var availableUpdate: String? {
         let _ = maintenanceRevision
-        guard let v = update?.version ?? updatePrefs.latest, v != updatePrefs.skipped,
-              let a = UpdateChecker.parse(v), let b = UpdateChecker.parse(AppBrand.version), UpdateChecker.isNewer(a, than: b) else { return nil }
-        return v
+        return UpdateChecker.badgeVersion(found: update?.version, stored: updatePrefs.latest, skipped: updatePrefs.skipped)
     }
 
     @discardableResult func checkForUpdates() async -> String {

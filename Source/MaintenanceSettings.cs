@@ -19,8 +19,8 @@ public partial class MainWindow
  void InitializeMaintenance()
  {
   updatePreferences=UpdatePreferences.Load();
-  // A quiet badge beside the window buttons when a newer release exists.
-  updateBadge=new Button{Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,6,0),Padding=new Thickness(10,2,10,2),VerticalAlignment=VerticalAlignment.Center,FontSize=12,Cursor=System.Windows.Input.Cursors.Hand};
+  // An accent pill beside the window buttons, shown only when a newer release exists.
+  updateBadge=new Button{Visibility=Visibility.Collapsed,Margin=new Thickness(0,0,8,0),Padding=new Thickness(12,4,14,4),VerticalAlignment=VerticalAlignment.Center,FontSize=12.5,FontWeight=FontWeights.SemiBold,Cursor=System.Windows.Input.Cursors.Hand,Template=UpdateBadgeTemplate()};
   updateBadge.SetResourceReference(Control.BackgroundProperty,"Accent");updateBadge.SetResourceReference(Control.ForegroundProperty,"OnAccent");WindowChrome.SetIsHitTestVisibleInChrome(updateBadge,true);
   updateBadge.Click+=(_,_)=>OpenSettings("maintenance");TopWindowControls.Children.Insert(0,updateBadge);
   Closing+=(_,_)=>maintenanceCancel.Cancel();
@@ -63,8 +63,25 @@ public partial class MainWindow
  {
   if(updateBadge==null)return;var update=availableUpdate;
   updateBadge.Visibility=Visible(update!=null);if(update==null)return;
-  updateBadge.Content=L.T($"Faemyr {update.Version.ToString(3)}");updateBadge.ToolTip=L.T("Yeni sürüm hazır · ayrıntılar için tıkla");
-  System.Windows.Automation.AutomationProperties.SetName(updateBadge,L.T($"Yeni sürüm: Faemyr {update.Version.ToString(3)}"));
+  // The label stays short; the version is in the tooltip and the accessible name.
+  var label=new StackPanel{Orientation=Orientation.Horizontal};
+  label.Children.Add(new TextBlock{Text="",FontFamily=new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),FontWeight=FontWeights.Normal,FontSize=13,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,1,7,0)});
+  label.Children.Add(new TextBlock{Text=L.T("Güncelleme mevcut"),VerticalAlignment=VerticalAlignment.Center});
+  updateBadge.Content=label;updateBadge.ToolTip=L.T($"Faemyr {update.Version.ToString(3)} hazır · ayrıntılar için tıkla");
+  System.Windows.Automation.AutomationProperties.SetName(updateBadge,L.T($"Güncelleme mevcut: Faemyr {update.Version.ToString(3)}"));
+ }
+ static ControlTemplate UpdateBadgeTemplate()
+ {
+  var border=new FrameworkElementFactory(typeof(Border),"Pill");
+  border.SetValue(Border.CornerRadiusProperty,new CornerRadius(13));border.SetValue(Border.SnapsToDevicePixelsProperty,true);
+  border.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BackgroundProperty));
+  border.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
+  var presenter=new FrameworkElementFactory(typeof(ContentPresenter));presenter.SetValue(ContentPresenter.VerticalAlignmentProperty,VerticalAlignment.Center);
+  border.AppendChild(presenter);
+  var template=new ControlTemplate(typeof(Button)){VisualTree=border};
+  var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(UIElement.OpacityProperty,0.88,"Pill"));template.Triggers.Add(hover);
+  var pressed=new Trigger{Property=System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty,Value=true};pressed.Setters.Add(new Setter(UIElement.OpacityProperty,0.76,"Pill"));template.Triggers.Add(pressed);
+  return template;
  }
  void SaveUpdatePreferences(){try{updatePreferences.Save();}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){ErrorLog.Write("Settings",ex);}}
  static void OpenFolder(string folder){Directory.CreateDirectory(folder);Process.Start(new ProcessStartInfo("explorer.exe",'"'+folder+'"'){UseShellExecute=true});}

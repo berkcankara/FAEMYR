@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 — Unreleased
+
+- Portable updates keep a persistent journal and verified program-file backups. Recovery can resume after a process stops during installation or rollback. Backups are retained through the new version's first verified startup.
+- Windows installer updates validate the registered installation directory, report setup failures or cancellation, and verify that the expected version starts in the selected directory.
+- Update downloads validate the exact GitHub repository, release tag, asset name and checksum manifest. Interrupted downloads are cleaned up, and independent download sessions use separate workspaces.
+- Updates use a versioned file manifest so obsolete shipped files can be removed without removing user-added files. Windows integration tests cover process failures and both installer and portable packages.
+
 ## 1.0.2
 
 - Updates install from inside Faemyr. Clicking the "Update available" badge, or the update button in Settings → Maintenance, asks once, downloads the new release, checks it against the release's SHA256SUMS.txt, installs it and reopens Faemyr. While it downloads, the badge shows the progress. The library, favorites, ratings, playlists and settings are kept.

@@ -1,6 +1,6 @@
 # Faemyr — Local Music Player
 
-Faemyr is a customizable, local-first music player for Windows, combining high-resolution audio with a modern modular interface and a personal music library. Current version: **1.0.2**.
+Faemyr is a customizable, local-first music player for Windows, combining high-resolution audio with a modern modular interface and a personal music library. The Windows source is at **1.0.3** (unreleased). The latest published Windows version is **1.0.2**.
 
 Faemyr plays the music files on your computer. Library scanning, artwork, statistics and audio visualization work locally. Optional online lyrics, artist photographs, Wikipedia summaries, cover search, ListenBrainz scrobbling and the update check require an internet connection; each can be left off. The interface is available in English and Turkish. 
 
@@ -98,6 +98,8 @@ Keep the executable and its companion files together. Do not run the application
 The current distribution targets Windows 10 version 1809 or newer and Windows 11, x64. Direct compatibility testing on Windows 10 is still pending. Windows media flyout and lock-screen visibility depend on the Windows version and system settings. The macOS version is being developed separately and is not included in this release.
 
 ## Build from source
+
+See [Windows updater verification](Tests/README-UpdateIntegration.md) for the integration tests and the steps for upgrading from 1.0.2.
 
 Install the .NET 8 SDK and PowerShell on Windows, then run:
 

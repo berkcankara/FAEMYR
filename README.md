@@ -29,21 +29,27 @@ Friendly Note: Since none of my friends helped me on trying it on the developmen
 
 ## Screenshots and feature demos
 
-Captured from the Windows 0.10.54 development build. The latest released version may have a slightly different interface.
+Screenshots and synchronized lyrics were captured in Faemyr 1.0.2 for Windows. The audio visualizer demos use the same release's rendering engine.
 
 ![Faemyr album library with modular panels and album artwork backgrounds](docs/media/01-album-library.jpg)
 
 | Album details and waveform previews | Artist library |
 | --- | --- |
 | [![Album details](docs/media/02-album-details.jpg)](docs/media/02-album-details.jpg) | [![Artists](docs/media/03-artist-library.jpg)](docs/media/03-artist-library.jpg) |
-| **Artist profiles** | **Instant library search (development build)** |
+| **Artist profiles** | **Instant library search** |
 | [![Artist profile](docs/media/04-artist-profile.jpg)](docs/media/04-artist-profile.jpg) | [![Instant search](docs/media/05-instant-search.jpg)](docs/media/05-instant-search.jpg) |
+
+[Browse the library by genre, year, composer or folder](docs/media/12-browse.jpg).
 
 ### Real-time audio visualizers
 
-Four live modes captured during playback of Benny Benassi's “Satisfaction (Isak Original Extended)”: oscilloscope, spectrum analyzer, VU meter and spectrogram.
+The oscilloscope, spectrum analyzer, VU meter and spectrogram respond to Benny Benassi's “Satisfaction (Isak Original Extended)”. The demo was rendered offline from the track.
 
 ![Four real-time audio visualizer modes](docs/media/visualizers.gif)
+
+The fullscreen visualizer transitions from Tunnel to Kaleidoscope in this demo.
+
+![Fullscreen music visualizer transitioning between two scenes](docs/media/fullscreen-visualizer.gif)
 
 ### Fullscreen player and synchronized lyrics
 

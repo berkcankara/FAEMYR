@@ -282,9 +282,11 @@ internal sealed class PortableUpdateTransaction
  internal void Clean()
  {
   if(Phase is not (UpdatePhase.Confirmed or UpdatePhase.RolledBack))return;
+  // The staged helper needs its runtime files through process shutdown.
+  // A later, independent invocation can clean the terminal transaction.
+  if(UpdateFiles.Within(AppContext.BaseDirectory,Incoming))return;
   // Keep the terminal journal until every other file is gone, so interrupted
-  // cleanup is also replayable. In particular a running recovery helper can
-  // keep its payload locked until another startup.
+  // cleanup can also be retried after a file is unlocked.
   try
   {
    _=UpdateFiles.EnumerateFiles(Root).ToArray();

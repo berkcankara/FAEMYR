@@ -171,6 +171,7 @@ try {
    if ($phase -eq 'moved') {
     $staged = Join-Path $case.Target "$pending/payload/$exe"
     Assert-That ((Exit-Code (Start-Fixture $case $staged @('--recover-update',$case.Target,'--no-relaunch'))) -eq 0) 'Recovery from the staged executable failed.'
+    Assert-That (Test-Path -LiteralPath $staged -PathType Leaf) 'The recovery process removed its own executable.'
    }
    Assert-That ((Recover $case) -eq 0) 'Recovery process failed.'
    Assert-Baseline $case $before
@@ -248,7 +249,9 @@ try {
   Move-Item -LiteralPath $tools -Destination $redirect
   try { [void](New-Item -ItemType Junction -Path $tools -Target $redirect) }
   catch {
-   if ($_.Exception -is [UnauthorizedAccessException] -or $_.Exception.HResult -eq -2147024891) {
+   $errorType = $_.Exception
+   if ($errorType -is [UnauthorizedAccessException] -or $errorType.HResult -eq -2147024891 -or
+       ($errorType -is [ComponentModel.Win32Exception] -and $errorType.NativeErrorCode -in @(5,1314))) {
     throw [FixtureUnavailableException]::new('Windows refused to create the fixture junction.')
    }
    throw

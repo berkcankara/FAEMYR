@@ -103,6 +103,10 @@ NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
     }
     return e
 }
+// The unpacked new version, started by the old one: replace the installed app and open it (no window of its own).
+if let i = CommandLine.arguments.firstIndex(of: AppUpdater.applyArgument) {
+    exit(MainActor.assumeIsolated { UpdateHelper.run(Array(CommandLine.arguments[(i + 1)...])) })
+}
 if let reason = DevRunGuard.refusal(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment) {
     FileHandle.standardError.write(Data(("Faemyr: " + reason + "\n").utf8))
     exit(2)

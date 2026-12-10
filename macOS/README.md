@@ -25,6 +25,17 @@ Library and settings live in `~/Library/Application Support/Faemyr` and use the 
 JSON layout as the Windows `data` folder (`library.db`, `favorites.json`, `playlists.json`,
 `interface-settings.json`, `appearance.json`, …). `FAEMYR_DATA_DIRECTORY=/path` isolates a test run.
 
+## Updates
+
+From 1.0.2 on, Faemyr updates itself: the "Update available" badge (or Settings → Maintenance) asks
+once, downloads the new `macos-v…` release, checks it against the release's `SHA256SUMS.txt`, checks
+the unpacked app (only `Faemyr.app`, the release's version, an intact signature from the same signer)
+and replaces `Faemyr.app`; any failure puts the previous app back. The data folder is never touched.
+A copy that runs translocated (opened from Downloads), from a read-only disk image or from a folder this
+account cannot write opens the download page instead; Faemyr never asks for an administrator password.
+Going from 1.0.1 or earlier to 1.0.2 is a manual install once. Releases must keep the same signing
+certificate, or installed copies refuse the update. Code: `FaemyrCore/AppUpdate.swift`.
+
 ## Audio
 
 - FLAC, ALAC, WAV, AIFF, MP3 and AAC are decoded by macOS.

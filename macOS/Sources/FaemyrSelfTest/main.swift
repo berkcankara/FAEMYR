@@ -708,6 +708,144 @@ do {
     do { _ = try await UpdateChecker.download(evil, to: downloads, transport: transport); check(false, "update: foreign host must fail") } catch { check(http.requests.isEmpty, "update: a foreign download host is never contacted") }
     check(UpdateChecker.expectedHash("\(goodHash)  a.zip\nbad line\n", for: "A.ZIP") == goodHash, "update: SHA256SUMS lines parse")
 
+    // One-click update (AppUpdateTests.cs, adapted to a bundle swap). Scratch folders only: fake apps made from
+    // /usr/bin/true, signed ad-hoc; a fake GitHub; injected failures for the rollback. Nothing real is replaced.
+    do {
+        let fm = FileManager.default
+        let up = root + "/app-update"
+        AppUpdater.downloadFolderOverride = up + "/tmp"
+        defer { AppUpdater.downloadFolderOverride = nil; AppUpdater.failStep = nil }
+        func fakeApp(_ path: String, _ version: String, id: String = AppUpdater.bundleIdentifier, sign: Bool = true) throws {
+            try fm.createDirectory(atPath: path + "/Contents/MacOS", withIntermediateDirectories: true)
+            try fm.createDirectory(atPath: path + "/Contents/Resources", withIntermediateDirectories: true)
+            let info: [String: Any] = ["CFBundleIdentifier": id, "CFBundleExecutable": "Faemyr", "CFBundleShortVersionString": version, "CFBundlePackageType": "APPL", "CFBundleName": "Faemyr"]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: URL(fileURLWithPath: path + "/Contents/Info.plist"))
+            try fm.copyItem(atPath: "/usr/bin/true", toPath: path + "/Contents/MacOS/Faemyr")
+            try Data("v\(version)".utf8).write(to: URL(fileURLWithPath: path + "/Contents/Resources/marker.txt"))
+            if sign { _ = try Process.run("/usr/bin/codesign", ["--force", "--sign", "-", path]) }
+        }
+        func zipApp(_ app: String, _ zip: String) throws { _ = try Process.run("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", app, zip]) }
+        /// Every file below `path` with its contents' hash: "exactly as it was".
+        func tree(_ path: String) -> [String: String] {
+            var out: [String: String] = [:]
+            if let walk = fm.enumerator(atPath: path) { while let rel = walk.nextObject() as? String { let full = path + "/" + rel; var dir: ObjCBool = false
+                if fm.fileExists(atPath: full, isDirectory: &dir), !dir.boolValue { out[rel] = (try? UpdateChecker.sha256(file: full)) ?? "?" } } }
+            return out
+        }
+        func refused(_ body: () throws -> Void) -> Bool { do { try body(); return false } catch { return true } }
+        let apps = up + "/Applications", installed = apps + "/Faemyr.app", data = up + "/Application Support/Faemyr"
+        try fakeApp(installed, "1.0.0")
+        try fm.createDirectory(atPath: data, withIntermediateDirectories: true)
+        try Data("{\"Volume\":0.3}".utf8).write(to: URL(fileURLWithPath: data + "/player-settings.json"))
+        let dataBefore = tree(data)
+
+        // How a copy takes the update.
+        let zipInfo = UpdateInfo(version: "9.9.9", tag: "macos-v9.9.9", pageURL: "https://github.com/berkcankara/FAEMYR/releases/tag/macos-v9.9.9",
+                                 assetURL: "https://github.com/berkcankara/FAEMYR/releases/download/macos-v9.9.9/Faemyr-macOS-arm64-9.9.9.zip", assetName: "Faemyr-macOS-arm64-9.9.9.zip",
+                                 assetBytes: 1, sumsURL: "https://github.com/berkcankara/FAEMYR/releases/download/macos-v9.9.9/SHA256SUMS.txt", prerelease: false)
+        let dmgInfo = UpdateInfo(version: "9.9.9", tag: "t", pageURL: "", assetURL: zipInfo.assetURL, assetName: "Faemyr-macOS-arm64-9.9.9.dmg", assetBytes: 1, sumsURL: zipInfo.sumsURL, prerelease: false)
+        let noSums = UpdateInfo(version: "9.9.9", tag: "t", pageURL: "", assetURL: zipInfo.assetURL, assetName: zipInfo.assetName, assetBytes: 1, sumsURL: nil, prerelease: false)
+        check(AppUpdater.method(zipInfo, bundle: installed) == .install && AppUpdater.method(dmgInfo, bundle: installed) == .page && AppUpdater.method(noSums, bundle: installed) == .page,
+              "app update: a writable Faemyr.app takes a release ZIP in place; a disk image or a release without SHA256SUMS.txt opens the page")
+        let translocated = up + "/private/var/folders/x/AppTranslocation/ABC/d/Faemyr.app"
+        try fakeApp(translocated, "1.0.0", sign: false)
+        let locked = up + "/Locked", lockedApp = locked + "/Faemyr.app"
+        try fakeApp(lockedApp, "1.0.0", sign: false)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked)
+        let lockedMethod = AppUpdater.method(zipInfo, bundle: lockedApp)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked)
+        check(AppUpdater.method(zipInfo, bundle: translocated) == .page && lockedMethod == .page && AppUpdater.method(zipInfo, bundle: up + "/.build/release/Faemyr") == .page,
+              "app update: a translocated app, a folder this account cannot write and a development build open the page instead")
+        check(AppUpdater.designatedRequirement(installed) == nil, "app update: an ad-hoc signature gives no signer requirement (only an intact signature is checked)")
+
+        // Download with progress and checksum.
+        let newApp = up + "/build/Faemyr.app", goodZip = up + "/build/Faemyr-macOS-arm64-9.9.9.zip"
+        try fakeApp(newApp, "9.9.9"); try zipApp(newApp, goodZip)
+        let zipData = try Data(contentsOf: URL(fileURLWithPath: goodZip))
+        let ghttp = FakeHTTP()
+        var published = SHA256Hex(zipData)
+        ghttp.reply = { r in r.url!.absoluteString.hasSuffix("SHA256SUMS.txt") ? (Data("\(published)  Faemyr-macOS-arm64-9.9.9.zip\n".utf8), 200, [:]) : (zipData, 200, [:]) }
+        let gtransport: UpdateChecker.Transport = { let r = try ghttp.handle($0); return (r.0, r.1) }
+        final class Seen: @unchecked Sendable { var values: [Double] = []; let lock = NSLock(); func add(_ v: Double) { lock.lock(); values.append(v); lock.unlock() } }
+        let seen = Seen()
+        let dl = up + "/tmp"
+        let zip = try await UpdateChecker.download(zipInfo, to: dl, transport: gtransport, files: UpdateChecker.fileTransport(gtransport)) { seen.add($0) }
+        check(FileManager.default.contents(atPath: zip) == zipData && seen.values.last == 1 && !((try? fm.contentsOfDirectory(atPath: dl)) ?? []).contains { $0.hasSuffix(".part") },
+              "app update: the ZIP is downloaded with progress, verified and kept under its own name (no .part left)")
+        published = String(repeating: "0", count: 64)
+        let before = Set(try fm.contentsOfDirectory(atPath: dl))
+        var mismatchRefused = false
+        do { _ = try await UpdateChecker.download(zipInfo, to: dl, transport: gtransport, files: UpdateChecker.fileTransport(gtransport)) } catch { mismatchRefused = true }
+        check(mismatchRefused && Set((try? fm.contentsOfDirectory(atPath: dl)) ?? []) == before,
+              "app update: a ZIP that does not match SHA256SUMS.txt is refused and deleted")
+
+        // Unpack and check.
+        let unpacked = try AppUpdater.unpack(zip, version: "9.9.9", requirement: nil)
+        check(AppUpdater.isFaemyr(unpacked, version: "9.9.9") && unpacked.hasPrefix(dl + "/") && !AppUpdater.hasQuarantine(unpacked), "app update: the checked ZIP unpacks to Faemyr 9.9.9 in the private temporary folder")
+        check(refused { _ = try AppUpdater.unpack(zip, version: "9.9.8", requirement: nil) }, "app update: an archive whose app is not the release's version is refused")
+        let quarantined = up + "/q.zip"; try fm.copyItem(atPath: zip, toPath: quarantined)
+        let flag = "0081;00000000;Safari;"
+        _ = flag.withCString { setxattr(quarantined, "com.apple.quarantine", $0, strlen($0), 0, 0) }
+        let fromQuarantined = try AppUpdater.unpack(quarantined, version: "9.9.9", requirement: nil, into: up + "/q")
+        check(getxattr(quarantined, "com.apple.quarantine", nil, 0, 0, 0) > 0 && !AppUpdater.hasQuarantine(fromQuarantined), "app update: the unpacked app carries no quarantine flag (the relaunch is not blocked)")
+        check(refused { _ = try AppUpdater.unpack(zip, version: "9.9.9", requirement: "identifier \"com.example.other\"", into: up + "/r1") }
+              && (try? AppUpdater.unpack(zip, version: "9.9.9", requirement: "identifier \"\(AppUpdater.bundleIdentifier)\"", into: up + "/r2")) != nil,
+              "app update: a signer requirement is enforced (another identity is refused, the same one passes)")
+        let tampered = up + "/build2/Faemyr.app", tamperedZip = up + "/build2/t.zip"
+        try fakeApp(tampered, "9.9.9"); try Data("changed".utf8).write(to: URL(fileURLWithPath: tampered + "/Contents/Resources/marker.txt")); try zipApp(tampered, tamperedZip)
+        check(refused { _ = try AppUpdater.unpack(tamperedZip, version: "9.9.9", requirement: nil, into: up + "/t") }, "app update: an app changed after signing is refused (signature checked, never re-signed)")
+        let withData = up + "/build3"; try fakeApp(withData + "/Faemyr.app", "9.9.9")
+        try fm.createDirectory(atPath: withData + "/data", withIntermediateDirectories: true); try Data("x".utf8).write(to: URL(fileURLWithPath: withData + "/data/library.db"))
+        _ = try Process.run("/usr/bin/ditto", ["-c", "-k", "--norsrc", withData, up + "/data.zip"])
+        check(refused { _ = try AppUpdater.unpack(up + "/data.zip", version: "9.9.9", requirement: nil, into: up + "/d") } && !fm.fileExists(atPath: up + "/d/data"),
+              "app update: an archive with anything beside Faemyr.app (a data folder) is refused before extracting")
+        let file: UInt32 = 0o100644
+        try craftZip(up + "/slip.zip", [("Faemyr.app/Contents/Info.plist", Data("x".utf8), file, nil), ("Faemyr.app/../../escaped.txt", Data("x".utf8), file, nil)])
+        check(refused { _ = try AppUpdater.unpack(up + "/slip.zip", version: "9.9.9", requirement: nil, into: up + "/s/x") } && !fm.fileExists(atPath: up + "/escaped.txt") && !fm.fileExists(atPath: up + "/s/escaped.txt"),
+              "app update: zip-slip (\"Faemyr.app/../../\") is refused and nothing is written outside")
+        try craftZip(up + "/link.zip", [("Faemyr.app/Contents/Info.plist", Data("x".utf8), file, nil), ("Faemyr.app/Contents/Resources/link", Data("/etc/passwd".utf8), 0o120777, nil)])
+        try craftZip(up + "/empty.zip", [("Faemyr.app/readme.txt", Data("x".utf8), file, nil)])
+        check(refused { _ = try AppUpdater.unpack(up + "/link.zip", version: "9.9.9", requirement: nil, into: up + "/l") } && refused { _ = try AppUpdater.unpack(up + "/empty.zip", version: "9.9.9", requirement: nil, into: up + "/e") },
+              "app update: links are refused, and an archive without a complete Faemyr.app is refused")
+
+        // Swap: success keeps the previous app aside; every injected failure puts the old app back exactly.
+        let oldTree = tree(installed)
+        for step in ["copy", "swap", "check"] {
+            AppUpdater.failStep = { $0 == step }
+            let failed = refused { try AppUpdater.apply(source: unpacked, target: installed, version: "9.9.9") }
+            AppUpdater.failStep = nil
+            let leftovers = (try fm.contentsOfDirectory(atPath: apps)).filter { $0 != "Faemyr.app" }
+            check(failed && tree(installed) == oldTree && AppUpdater.version(of: installed) == "1.0.0" && leftovers.isEmpty,
+                  "app update: a failure at \"\(step)\" restores the old app exactly and leaves nothing behind" + (leftovers.isEmpty ? "" : " (\(leftovers))"))
+        }
+        check(refused { try AppUpdater.apply(source: unpacked, target: installed, version: "9.9.8") } && refused { try AppUpdater.apply(source: installed, target: installed, version: "1.0.0") }
+              && refused { try AppUpdater.apply(source: unpacked, target: translocated + "/../Other.app", version: "9.9.9") } && tree(installed) == oldTree,
+              "app update: a wrong version, replacing itself or a target that is not Faemyr is refused untouched")
+        let other = up + "/OtherApps/Faemyr.app"; try fakeApp(other, "1.0.0", id: "com.example.other", sign: false)
+        check(refused { try AppUpdater.apply(source: unpacked, target: other, version: "9.9.9") } && AppUpdater.version(of: other) == "1.0.0", "app update: an app with another bundle identifier is never replaced")
+        // The helper: waits for the old process, then swaps.
+        let sleeper = Process(); sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep"); sleeper.arguments = ["0.6"]; try sleeper.run()
+        let started = Date()
+        let result = AppUpdater.runApply(target: installed, pid: sleeper.processIdentifier, version: "9.9.9", source: unpacked, timeout: 10)
+        sleeper.waitUntilExit()
+        check(result == nil && Date().timeIntervalSince(started) >= 0.4 && AppUpdater.isFaemyr(installed, version: "9.9.9") && tree(installed) == tree(unpacked)
+              && AppUpdater.version(of: apps + "/" + AppUpdater.previousName) == "1.0.0" && tree(data) == dataBefore,
+              "app update: the helper waits for the old Faemyr to quit, puts 9.9.9 in place, keeps 1.0.0 aside; the data folder is untouched")
+        let long = Process(); long.executableURL = URL(fileURLWithPath: "/bin/sleep"); long.arguments = ["30"]; try long.run()
+        let timedOut = AppUpdater.runApply(target: installed, pid: long.processIdentifier, version: "9.9.9", source: unpacked, timeout: 0.3)
+        long.terminate(); long.waitUntilExit()
+        check(timedOut != nil && AppUpdater.isFaemyr(installed, version: "9.9.9"), "app update: if the old Faemyr does not quit, nothing is changed")
+        let cmd = AppUpdater.helperCommand(app: unpacked, target: installed, pid: 4321, version: "9.9.9")
+        check(cmd.executable == unpacked + "/Contents/MacOS/Faemyr" && cmd.arguments == ["--apply-update", installed, "4321", "9.9.9"], "app update: the helper is the unpacked Faemyr with --apply-update <app> <pid> <version>")
+        // Clean-up on the next start: the previous app, a half-made copy and the temporary folder; nothing else.
+        try fm.createDirectory(atPath: apps + "/.Faemyr-update-dead.app", withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: apps + "/Keep.app", withIntermediateDirectories: true)
+        AppUpdater.cleanUp(bundle: installed)
+        check(!fm.fileExists(atPath: apps + "/" + AppUpdater.previousName) && !fm.fileExists(atPath: apps + "/.Faemyr-update-dead.app") && !fm.fileExists(atPath: dl)
+              && fm.fileExists(atPath: apps + "/Keep.app") && AppUpdater.isFaemyr(installed, version: "9.9.9") && tree(data) == dataBefore,
+              "app update: the next start removes the previous app, an interrupted copy and the download folder, and nothing else")
+    }
+
     // Backups.
     let data = root + "/data"
     try FileManager.default.createDirectory(atPath: data + "/covers", withIntermediateDirectories: true)

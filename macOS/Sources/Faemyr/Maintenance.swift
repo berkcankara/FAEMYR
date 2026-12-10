@@ -12,6 +12,8 @@ extension AppModel {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(20))
             guard let self else { return }
+            // A finished update leaves the previous app and the unpacked copy behind (30 s after start, as on Windows).
+            if !AppBrand.offline("UPDATE") { let bundle = Bundle.main.bundlePath; Task.detached(priority: .utility) { try? await Task.sleep(for: .seconds(10)); AppUpdater.cleanUp(bundle: bundle) } }
             if updatePrefs.autoCheck, !AppBrand.offline("UPDATE"), Date().timeIntervalSince(updatePrefs.lastCheck ?? .distantPast) > 20 * 3600 {
                 await checkForUpdates()
             }
@@ -40,27 +42,73 @@ extension AppModel {
         }
     }
 
-    /// Downloads to a private folder, checks the SHA-256 and only then lets the user choose where to keep it.
-    /// The package is shown in Finder; nothing is opened or installed.
-    func downloadUpdate() async -> String {
-        if update == nil { _ = await checkForUpdates() }
-        guard let u = update else { return tr("İndirilecek bir macOS güncellemesi yok.") }
-        let temp = NSTemporaryDirectory() + "faemyr-update-" + UUID().uuidString
-        defer { try? FileManager.default.removeItem(atPath: temp) }
+    /// Tests answer the question, catch the helper and the quit, and point the downloads at a fake GitHub.
+    struct UpdateHooks {
+        var confirm: ((String, String) -> Bool)?
+        var launch: ((String, [String]) -> Void)?
+        var quit: (() -> Void)?
+        var openPage: ((URL) -> Void)?
+        var transport: UpdateChecker.Transport?
+        var bundle: String?
+    }
+    static var updateHooks = UpdateHooks()
+
+    var updateBundle: String { Self.updateHooks.bundle ?? Bundle.main.bundlePath }
+    /// How a click on the badge or the Settings button takes the update: in place, or on the download page.
+    var updateMethod: AppUpdater.Method {
+        if updateReplaceable == nil { updateReplaceable = AppUpdater.canReplace(updateBundle) }
+        guard updateReplaceable == true else { return .page }
+        // Before the first check of this run only the stored version is known; the click checks again.
+        return update.map { AppUpdater.installable($0) ? .install : .page } ?? .install
+    }
+
+    /// One click from the badge or Settings: ask once, download and check the new version, hand over to the
+    /// unpacked Faemyr and quit. It replaces this app, opens the new one and keeps every setting and the library.
+    @discardableResult func startUpdate() async -> String? {
+        guard updateProgress == nil else { return nil }
+        let hooks = Self.updateHooks
+        func openPage(_ s: String) { if let u = URL(string: s) { if let o = hooks.openPage { o(u) } else { NSWorkspace.shared.open(u) } } }
+        if update == nil, availableUpdate != nil { _ = await checkForUpdates() }
+        guard let u = update, availableUpdate == u.version else { openPage(update?.pageURL ?? UpdateChecker.releasesPage); return nil }
+        guard updateMethod == .install else { openPage(u.pageURL); return nil }
+        let question = trn("Faemyr {0} indirilip kurulsun mu?", u.version)
+        let detail = tr("İndirme bitince Faemyr kısa bir süre kapanıp yeniden açılır. Kütüphanen, favorilerin, çalma listelerin ve ayarların korunur.")
+        let yes = hooks.confirm?(question, detail) ?? {
+            let a = NSAlert(); a.messageText = question; a.informativeText = detail
+            a.addButton(withTitle: tr("Güncelle")); a.addButton(withTitle: tr("Vazgeç"))
+            return a.runModal() == .alertFirstButtonReturn
+        }()
+        guard yes else { return nil }
+        let downloading = tr("İndiriliyor")
+        updateProgress = downloading + " · 0 %"
         do {
-            let file = try await UpdateChecker.download(u, to: temp)
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = (file as NSString).lastPathComponent
-            panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            panel.message = tr("Paket indirildi ve SHA-256 sağlama toplamı doğrulandı. Nereye kaydedilsin?")
-            guard panel.runModal() == .OK, let target = panel.url else { return tr("İndirme kaydedilmedi.") }
-            try? FileManager.default.removeItem(at: target)
-            try FileManager.default.moveItem(at: URL(fileURLWithPath: file), to: target)
-            NSWorkspace.shared.activateFileViewerSelecting([target])
-            return trn("{0} doğrulandı ve kaydedildi. Faemyr'ı kapatıp yeni sürümü Uygulamalar klasörüne taşıyabilirsin.", target.lastPathComponent)
+            let transport = hooks.transport ?? UpdateChecker.urlSessionTransport
+            let files = hooks.transport.map { UpdateChecker.fileTransport($0) } ?? UpdateChecker.urlSessionFileTransport
+            let zip = try await UpdateChecker.download(u, to: AppUpdater.downloadFolder, transport: transport, files: files) { p in
+                Task { @MainActor [weak self] in
+                    guard let self, self.updateProgress?.hasPrefix(downloading) == true else { return }
+                    self.updateProgress = downloading + " · \(Int((p * 100).rounded())) %"
+                }
+            }
+            updateProgress = tr("Hazırlanıyor…")
+            let bundle = updateBundle, version = u.version
+            let app = try await Task.detached { () -> String in
+                defer { try? FileManager.default.removeItem(atPath: zip) }
+                return try AppUpdater.unpack(zip, version: version, requirement: AppUpdater.designatedRequirement(bundle))
+            }.value
+            updateProgress = tr("Kuruluyor…")
+            let command = AppUpdater.helperCommand(app: app, target: bundle, pid: ProcessInfo.processInfo.processIdentifier, version: version)
+            if let launch = hooks.launch { launch(command.executable, command.arguments) }
+            else {
+                let p = Process(); p.executableURL = URL(fileURLWithPath: command.executable); p.arguments = command.arguments
+                try p.run()
+            }
+            if let quit = hooks.quit { quit() } else { audio.stop(); isPlaying = false; isPaused = false; NSApp.terminate(nil) }
+            return tr("Kuruluyor…")
         } catch {
-            ErrorLog.write("Update", error, context: u.assetName)
-            return error.localizedDescription
+            ErrorLog.write("Update download", error, context: u.assetName)
+            updateProgress = nil
+            return tr("Güncelleme indirilemedi: ") + error.localizedDescription
         }
     }
 
@@ -155,6 +203,38 @@ extension AppModel {
     }
 }
 
+// MARK: - Update helper
+
+/// `Faemyr --apply-update <installed Faemyr.app> <pid> <version>`, run from the unpacked new version
+/// (RunApply in AppUpdater.cs). Offline test runs (FAEMYR_UPDATE_OFFLINE=1) neither show an alert nor relaunch.
+enum UpdateHelper {
+    @MainActor static func run(_ args: [String]) -> Int32 {
+        guard args.count >= 3, let pid = Int32(args[1]), !args[0].isEmpty else {
+            FileHandle.standardError.write(Data("Faemyr: --apply-update needs <app> <pid> <version>.\n".utf8)); return 2
+        }
+        let target = (args[0] as NSString).standardizingPath, version = args[2]
+        let error = AppUpdater.runApply(target: target, pid: pid, version: version)
+        let test = AppBrand.offline("UPDATE")
+        if let error {
+            let text = tr("Güncelleme tamamlanamadı; Faemyr'in önceki sürümü olduğu gibi duruyor. Ayrıntılar hata günlüğünde.") + "\n\n" + error.localizedDescription
+            if test { FileHandle.standardError.write(Data(("Faemyr: " + text + "\n").utf8)) }
+            else {
+                NSApplication.shared.setActivationPolicy(.accessory); NSApp.activate(ignoringOtherApps: true)
+                let a = NSAlert(); a.alertStyle = .warning; a.messageText = "Faemyr"; a.informativeText = text; a.runModal()
+            }
+        }
+        // Open whatever is now installed: the new version, or the old one after a rollback.
+        if !test, AppUpdater.isFaemyr(target, version: nil) {
+            var open = ["-n", target]
+            // A data folder chosen for this run (FAEMYR_DATA_DIRECTORY) travels with it; otherwise the normal one is used.
+            if let data = ProcessInfo.processInfo.environment["FAEMYR_DATA_DIRECTORY"], !data.isEmpty { open = ["--env", "FAEMYR_DATA_DIRECTORY=" + data] + open }
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/open"); p.arguments = open
+            do { try p.run(); p.waitUntilExit() } catch { ErrorLog.write("Update restart", error); ErrorLog.flush(); return 1 }
+        }
+        return error == nil ? 0 : 1
+    }
+}
+
 // MARK: - Licences
 
 enum LicenceText {
@@ -210,6 +290,7 @@ struct UpdateControl: View {
         let _ = model.maintenanceRevision
         var lines = [trn("Bu sürüm: {0}", AppBrand.version)]
         if let v = model.availableUpdate { lines.append(trn("Yeni sürüm: Faemyr {0}", v)) }
+        if let p = model.updateProgress { lines.append(p) }
         else if model.updatePrefs.lastCheck != nil { lines.append(tr("Faemyr güncel.")) }
         if let last = model.updatePrefs.lastCheck { lines.append(trn("Son denetim: {0}", maintenanceDateText(last))) }
         if let s = model.updatePrefs.skipped { lines.append(trn("Atlanan sürüm: {0}", s)) }
@@ -221,9 +302,9 @@ struct UpdateControl: View {
             Text(status + (note.map { "\n" + $0 } ?? "")).font(.system(size: 12.5)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button(tr("Şimdi kontrol et")) { run { note = await model.checkForUpdates() } }.buttonStyle(FButtonStyle()).disabled(busy)
-                if model.availableUpdate != nil {
-                    Button(tr("İndir ve doğrula")) { run { note = await model.downloadUpdate() } }
-                        .buttonStyle(FButtonStyle(background: theme.accent, foreground: theme.onAccent)).disabled(busy)
+                if let v = model.availableUpdate {
+                    Button(model.updateMethod == .page ? tr("İndirme sayfasını aç") : trn("Faemyr {0} sürümüne güncelle", v)) { run { if let n = await model.startUpdate() { note = n } } }
+                        .buttonStyle(FButtonStyle(background: theme.accent, foreground: theme.onAccent)).disabled(busy || model.updateProgress != nil)
                     Button(tr("Sürüm notları")) { if let u = URL(string: model.update?.pageURL ?? UpdateChecker.releasesPage) { NSWorkspace.shared.open(u) } }.buttonStyle(FButtonStyle())
                     Button(tr("Bu sürümü atla")) { model.skipUpdate() }.buttonStyle(FButtonStyle())
                 }

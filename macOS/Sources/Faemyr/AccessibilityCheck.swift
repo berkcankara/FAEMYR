@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 import AppKit
 import FaemyrCore
 
@@ -50,6 +51,78 @@ import FaemyrCore
         window.contentView = host; host.frame = NSRect(origin: .zero, size: size)
         window.setFrameOrigin(NSPoint(x: -20000, y: -20000)); window.orderFrontRegardless()
         return (window, host)
+    }
+
+    /// One click on the badge (StartUpdate in MaintenanceSettings.cs): a fake installed Faemyr.app in a temporary
+    /// folder, a fake GitHub serving a signed fake 9.9.9, and stubs for the question, the helper launch and the quit.
+    /// Nothing is replaced, started or quit for real.
+    static func updateFlow(_ model: AppModel, _ check: (Bool, String) -> Void) async {
+        let fm = FileManager.default
+        let root = NSTemporaryDirectory() + "faemyr-a11y-update-" + UUID().uuidString
+        defer { try? fm.removeItem(atPath: root); AppModel.updateHooks = .init(); AppUpdater.downloadFolderOverride = nil; model.update = nil; model.updateProgress = nil; model.updateReplaceable = nil }
+        func run(_ tool: String, _ args: [String]) { let p = Process(); p.executableURL = URL(fileURLWithPath: tool); p.arguments = args; p.standardError = Pipe(); try? p.run(); p.waitUntilExit() }
+        func fakeApp(_ path: String, _ version: String) {
+            try? fm.createDirectory(atPath: path + "/Contents/MacOS", withIntermediateDirectories: true)
+            let info: [String: Any] = ["CFBundleIdentifier": AppUpdater.bundleIdentifier, "CFBundleExecutable": "Faemyr", "CFBundleShortVersionString": version, "CFBundlePackageType": "APPL"]
+            try? PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: URL(fileURLWithPath: path + "/Contents/Info.plist"))
+            try? fm.copyItem(atPath: "/usr/bin/true", toPath: path + "/Contents/MacOS/Faemyr")
+            run("/usr/bin/codesign", ["--force", "--sign", "-", path])
+        }
+        let installed = root + "/Applications/Faemyr.app"; fakeApp(installed, "1.0.0")
+        fakeApp(root + "/build/Faemyr.app", "9.9.9")
+        let zipPath = root + "/build/Faemyr-macOS-arm64-9.9.9.zip"
+        run("/usr/bin/ditto", ["-c", "-k", "--norsrc", "--noextattr", "--keepParent", root + "/build/Faemyr.app", zipPath])
+        let zip = (try? Data(contentsOf: URL(fileURLWithPath: zipPath))) ?? Data()
+        final class Box: @unchecked Sendable { var sums = ""; var requests: [String] = [] }
+        let box = Box()
+        box.sums = SHA256.hash(data: zip).map { String(format: "%02x", $0) }.joined() + "  Faemyr-macOS-arm64-9.9.9.zip\n"
+        let base = "https://github.com/berkcankara/FAEMYR/releases/download/macos-v9.9.9/"
+        model.update = UpdateInfo(version: "9.9.9", tag: "macos-v9.9.9", pageURL: "https://github.com/berkcankara/FAEMYR/releases/tag/macos-v9.9.9", assetURL: base + "Faemyr-macOS-arm64-9.9.9.zip",
+                                  assetName: "Faemyr-macOS-arm64-9.9.9.zip", assetBytes: Int64(zip.count), sumsURL: base + "SHA256SUMS.txt", prerelease: false)
+        AppUpdater.downloadFolderOverride = root + "/tmp"
+        var asked: [String] = [], launched: [(String, [String])] = [], quits = 0, pages: [URL] = [], progressAtLaunch: String?
+        var answer = false
+        AppModel.updateHooks = .init(confirm: { q, _ in asked.append(q); return answer },
+                                     launch: { launched.append(($0, $1)); progressAtLaunch = model.updateProgress },
+                                     quit: { quits += 1 }, openPage: { pages.append($0) },
+                                     transport: { r in box.requests.append(r.url!.absoluteString); return r.url!.absoluteString.hasSuffix("SHA256SUMS.txt") ? (Data(box.sums.utf8), 200) : (zip, 200) },
+                                     bundle: installed)
+        model.updateReplaceable = nil
+        check(model.updateMethod == .install && UpdateBadge.tooltip("9.9.9", install: true) != UpdateBadge.tooltip("9.9.9", install: false),
+              "update click: a writable Faemyr.app updates in place; the tooltip says so")
+        // "No": nothing is downloaded.
+        _ = await model.startUpdate()
+        check(asked == [trn("Faemyr {0} indirilip kurulsun mu?", "9.9.9")] && box.requests.isEmpty && launched.isEmpty && quits == 0 && model.updateProgress == nil,
+              "update click: one question; answering No downloads nothing")
+        // "Yes": download, verify, unpack, hand over to the unpacked Faemyr and quit.
+        answer = true
+        let result = await model.startUpdate()
+        let helper = launched.first
+        let helperApp = helper.map { (($0.0 as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent as NSString }.map { $0.deletingLastPathComponent } ?? ""
+        check(result == tr("Kuruluyor…") && box.requests.count == 2 && launched.count == 1 && quits == 1 && progressAtLaunch == tr("Kuruluyor…")
+              && helper?.1 == ["--apply-update", installed, String(ProcessInfo.processInfo.processIdentifier), "9.9.9"]
+              && helperApp.hasPrefix(root + "/tmp/") && AppUpdater.isFaemyr(helperApp, version: "9.9.9") && AppUpdater.version(of: installed) == "1.0.0",
+              "update click: Yes downloads, verifies and unpacks 9.9.9, starts it with --apply-update and quits; the installed app is left to the helper")
+        // A second click while it runs does nothing.
+        let busy = await model.startUpdate()
+        check(busy == nil && launched.count == 1, "update click: ignored while an update is in progress")
+        // A checksum mismatch: an error, the badge returns, nothing starts.
+        model.updateProgress = nil; launched = []; quits = 0
+        box.sums = String(repeating: "0", count: 64) + "  Faemyr-macOS-arm64-9.9.9.zip\n"
+        let failed = await model.startUpdate() ?? ""
+        check(failed.hasPrefix(tr("Güncelleme indirilemedi: ")) && launched.isEmpty && quits == 0 && model.updateProgress == nil,
+              "update click: a download that fails its checksum shows an error and starts nothing")
+        // Not replaceable (translocated): the click opens the release page without asking.
+        let translocated = root + "/AppTranslocation/X/d/Faemyr.app"; fakeApp(translocated, "1.0.0")
+        AppModel.updateHooks.bundle = translocated; model.updateReplaceable = nil; asked = []
+        _ = await model.startUpdate()
+        check(model.updateMethod == .page && asked.isEmpty && pages.last?.absoluteString == model.update?.pageURL, "update click: a translocated app opens the release page instead")
+        // The badge while an update runs shows the step and is disabled.
+        model.updateProgress = tr("Kuruluyor…")
+        let (window, host) = host(MainWindowView().environment(model), NSSize(width: 1120, height: 720)); try? await Task.sleep(nanoseconds: 1_200_000_000)
+        var found = Found(); walk(host, &found, "update badge busy")
+        check(found.frames[UpdateBadge.accessibilityName("9.9.9")] != nil, "update badge: still in the top bar while it shows the progress")
+        window.orderOut(nil)
     }
 
     static func run(_ model: AppModel, size: NSSize) async {
@@ -113,6 +186,7 @@ import FaemyrCore
         }
         model.update = nil
         check(!UpdateBadge.label.contains("9") && UpdateBadge.tooltip("9.9.9").contains("9.9.9"), "update badge: the label has no version number; the tooltip has it")
+        await updateFlow(model, check)
 
         // All tracks has the page's shuffle Play button too, and it plays exactly the rows the page shows. Its
         // filter row fits the column: at the minimum window the help button turns into a round "?" instead of

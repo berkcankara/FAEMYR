@@ -30,6 +30,9 @@ final class AppModel {
     var updatePrefs = UpdatePreferences.load()
     var maintenanceRevision = 0
     @ObservationIgnored var maintenanceStarted = false
+    /// Set while an update downloads and installs; shown on the badge and in Settings (StartUpdate in MaintenanceSettings.cs).
+    var updateProgress: String?
+    @ObservationIgnored var updateReplaceable: Bool?
     var playlists: [LocalPlaylist] = []
     @ObservationIgnored var playlistStore: PlaylistStore?
 

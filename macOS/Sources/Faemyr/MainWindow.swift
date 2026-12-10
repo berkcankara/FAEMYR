@@ -125,7 +125,7 @@ struct TitleBar: View {
                 .background(GeometryReader { g in Color.clear.onAppear { model.searchBoxFrame = g.frame(in: .global) }.onChange(of: g.frame(in: .global)) { model.searchBoxFrame = g.frame(in: .global) } })
                 Spacer(minLength: 16)
                 if let v = model.availableUpdate {
-                    UpdateBadge(version: v) { model.settingsSection = "maintenance"; model.showSettings = true }
+                    UpdateBadge(version: v, progress: model.updateProgress, install: model.updateMethod == .install) { Task { await model.startUpdate() } }
                         .padding(.trailing, 10)
                 }
                 Button { togglePanel() } label: {
@@ -509,18 +509,24 @@ struct SearchResultRow: View {
 /// Clicking it opens Settings → Maintenance.
 struct UpdateBadge: View {
     let version: String
+    /// "İndiriliyor · 42 %", "Hazırlanıyor…", "Kuruluyor…" while an update runs; the badge is disabled then.
+    var progress: String? = nil
+    /// The click installs in place (true) or opens the download page (false).
+    var install = true
     let open: () -> Void
     @Environment(\.theme) private var theme
     @Local private var hovering = false
     static var label: String { tr("Güncelleme mevcut") }
-    static func tooltip(_ v: String) -> String { trn("Faemyr {0} hazır · ayrıntılar için tıkla", v) }
+    static func tooltip(_ v: String, install: Bool = true) -> String {
+        install ? trn("Faemyr {0} hazır · güncellemek için tıkla", v) : trn("Faemyr {0} hazır · indirme sayfasını açmak için tıkla", v)
+    }
     static func accessibilityName(_ v: String) -> String { trn("Güncelleme mevcut: Faemyr {0}", v) }
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 6) {
-                Image(systemName: "arrow.down.to.line").font(.system(size: 11.5, weight: .semibold))
-                Text(Self.label).font(theme.font(12.5, .semibold)).lineLimit(1).fixedSize()
+                Image(systemName: progress == nil ? "arrow.down.to.line" : "arrow.triangle.2.circlepath").font(.system(size: 11.5, weight: .semibold))
+                Text(progress ?? Self.label).font(theme.font(12.5, .semibold).monospacedDigit()).lineLimit(1).fixedSize()
             }
             .foregroundStyle(theme.onAccent)
             .padding(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 14))
@@ -530,8 +536,10 @@ struct UpdateBadge: View {
             .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(progress != nil)
         .onHover { hovering = $0 }
-        .help(Self.tooltip(version))
+        .help(progress ?? Self.tooltip(version, install: install))
         .accessibilityLabel(Self.accessibilityName(version))
+        .accessibilityValue(progress ?? "")
     }
 }

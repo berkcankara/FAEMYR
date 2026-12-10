@@ -205,28 +205,69 @@ public enum UpdateChecker {
         return nil
     }
 
-    /// Downloads the package to a private folder, checks it against SHA256SUMS.txt from the same release and only then
-    /// moves it to `destination`. Nothing is opened or installed.
-    public static func download(_ u: UpdateInfo, to destination: String, transport: Transport = urlSessionTransport) async throws -> String {
-        guard let url = u.assetURL, let name = u.assetName, let sumsURL = u.sumsURL, ownDownload(url), ownDownload(sumsURL),
-              !name.contains("/"), !name.hasPrefix(".") else { throw MetadataError.message(tr("Bu sürümde sağlama toplamıyla birlikte bir macOS paketi yok.")) }
-        func get(_ s: String) async throws -> Data {
-            var r = URLRequest(url: URL(string: s)!); r.setValue(userAgent, forHTTPHeaderField: "User-Agent"); r.timeoutInterval = 600
-            let (d, code) = try await transport(r)
-            guard (200..<300).contains(code) else { throw MetadataError.message(trn("İndirme başarısız ({0}).", code)) }
-            return d
+    /// Streams a download into a file and returns the HTTP status. `progress` gets 0…1 when the size is known.
+    public typealias FileTransport = @Sendable (URLRequest, URL, @escaping @Sendable (Double) -> Void) async throws -> Int
+    public static let urlSessionFileTransport: FileTransport = { request, target, progress in
+        let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForRequest = 60; config.httpCookieStorage = nil; config.urlCache = nil
+        let (bytes, response) = try await URLSession(configuration: config).bytes(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { return code }
+        FileManager.default.createFile(atPath: target.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        let out = try FileHandle(forWritingTo: target)
+        defer { try? out.close() }
+        let total = response.expectedContentLength
+        var buffer = Data(); buffer.reserveCapacity(1 << 16); var done: Int64 = 0, reported = -1
+        for try await byte in bytes {
+            buffer.append(byte)
+            if buffer.count >= 1 << 16 {
+                try out.write(contentsOf: buffer); done += Int64(buffer.count); buffer.removeAll(keepingCapacity: true)
+                if total > 0 { let p = Int(Double(done) / Double(total) * 100); if p != reported { reported = p; progress(Double(done) / Double(total)) } }
+            }
         }
-        guard let expected = expectedHash(String(decoding: try await get(sumsURL), as: UTF8.self), for: name) else {
+        if !buffer.isEmpty { try out.write(contentsOf: buffer) }
+        progress(1)
+        return code
+    }
+    /// A FileTransport over an in-memory Transport (tests, small files).
+    public static func fileTransport(_ t: @escaping Transport) -> FileTransport {
+        { request, target, progress in
+            let (d, code) = try await t(request)
+            if (200..<300).contains(code) { try d.write(to: target); progress(1) }
+            return code
+        }
+    }
+
+    /// Downloads the package to `destination`, checks it against SHA256SUMS.txt from the same release and only then
+    /// gives it its real name; a file that does not match is deleted. Nothing is opened or installed.
+    /// `files` streams the package itself (the app passes urlSessionFileTransport); nil fetches it through `transport`.
+    public static func download(_ u: UpdateInfo, to destination: String, transport: @escaping Transport = urlSessionTransport, files: FileTransport? = nil,
+                                progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> String {
+        guard let url = u.assetURL, let name = u.assetName, let sumsURL = u.sumsURL, ownDownload(url), ownDownload(sumsURL),
+              !name.contains("/"), !name.hasPrefix("."), !name.isEmpty else { throw MetadataError.message(tr("Bu sürümde sağlama toplamıyla birlikte bir macOS paketi yok.")) }
+        func request(_ s: String) -> URLRequest { var r = URLRequest(url: URL(string: s)!); r.setValue(userAgent, forHTTPHeaderField: "User-Agent"); r.timeoutInterval = 600; return r }
+        let (sums, sumsCode) = try await transport(request(sumsURL))
+        guard (200..<300).contains(sumsCode) else { throw MetadataError.message(trn("İndirme başarısız ({0}).", sumsCode)) }
+        guard let expected = expectedHash(String(decoding: sums, as: UTF8.self), for: name) else {
             throw MetadataError.message(tr("Paket SHA256SUMS.txt içinde listelenmiyor; indirilmedi."))
         }
-        let body = try await get(url)
-        let actual = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
-        guard actual == expected else { throw MetadataError.message(tr("İndirilen paket yayımlanan sağlama toplamıyla eşleşmedi; silindi.")) }
         try FileManager.default.createDirectory(atPath: destination, withIntermediateDirectories: true)
+        let part = URL(fileURLWithPath: (destination as NSString).appendingPathComponent(".\(name).\(UUID().uuidString.prefix(8)).part"))
+        defer { try? FileManager.default.removeItem(at: part) }
+        let code = try await (files ?? fileTransport(transport))(request(url), part, progress)
+        guard (200..<300).contains(code) else { throw MetadataError.message(trn("İndirme başarısız ({0}).", code)) }
+        guard try sha256(file: part.path) == expected else { throw MetadataError.message(tr("İndirilen paket yayımlanan sağlama toplamıyla eşleşmedi; silindi.")) }
         var target = (destination as NSString).appendingPathComponent(name)
         if target.fileExists { target = (destination as NSString).appendingPathComponent((name as NSString).deletingPathExtension + "-" + String(UUID().uuidString.prefix(4)) + "." + (name as NSString).pathExtension) }
-        try body.write(to: URL(fileURLWithPath: target), options: .atomic)
+        try FileManager.default.moveItem(at: part, to: URL(fileURLWithPath: target))
         return target
+    }
+
+    public static func sha256(file path: String) throws -> String {
+        guard let h = FileHandle(forReadingAtPath: path) else { throw CocoaError(.fileReadNoSuchFile) }
+        defer { try? h.close() }
+        var hasher = SHA256()
+        while let chunk = try h.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -301,8 +342,8 @@ public enum DataBackup {
     public static let maxRestoreBytes: Int64 = 2 * 1024 * 1024 * 1024
     public struct ZipEntry: Sendable { public let name: String; public let size: Int64; public let mode: UInt32; public let unix: Bool }
 
-    public static func zipEntries(_ path: String) throws -> [ZipEntry] {
-        func bad(_ why: String) -> Error { MetadataError.message(tr("Bu dosya geçerli bir Faemyr yedeği değil.") + " (" + why + ")") }
+    public static func zipEntries(_ path: String, maxEntries: Int = 256, invalid: String = "Bu dosya geçerli bir Faemyr yedeği değil.") throws -> [ZipEntry] {
+        func bad(_ why: String) -> Error { MetadataError.message(tr(invalid) + " (" + why + ")") }
         guard let h = FileHandle(forReadingAtPath: path) else { throw bad("unreadable") }
         defer { try? h.close() }
         let length = try h.seekToEnd()
@@ -314,7 +355,7 @@ public enum DataBackup {
         func u32(_ b: [UInt8], _ i: Int) -> Int64 { Int64(b[i]) | Int64(b[i + 1]) << 8 | Int64(b[i + 2]) << 16 | Int64(b[i + 3]) << 24 }
         guard let eocd = stride(from: tail.count - 22, through: 0, by: -1).first(where: { tail[$0] == 0x50 && tail[$0 + 1] == 0x4b && tail[$0 + 2] == 5 && tail[$0 + 3] == 6 }) else { throw bad("no directory") }
         let count = u16(tail, eocd + 10), size = u32(tail, eocd + 12), offset = u32(tail, eocd + 16)
-        guard count != 0xFFFF, size != 0xFFFF_FFFF, offset != 0xFFFF_FFFF, offset + size <= length, count <= 256 else { throw bad("unsupported directory") }
+        guard count != 0xFFFF, size != 0xFFFF_FFFF, offset != 0xFFFF_FFFF, offset + size <= length, count <= maxEntries else { throw bad("unsupported directory") }
         try h.seek(toOffset: UInt64(offset))
         let cd = [UInt8](h.readData(ofLength: Int(size)))
         guard cd.count == Int(size) else { throw bad("truncated") }

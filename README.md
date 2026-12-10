@@ -67,11 +67,14 @@ The screenshots are examples of the interface; music, album artwork, lyrics and 
 
 ## Install on Windows
 
-1. Download the `Windows-x64-Setup.exe` file from [Releases](https://github.com/berkcankara/FAEMYR/releases).
-2. Run the installer and choose the installation directory.
-3. Select the Start menu and desktop shortcut options (both are selected by default).
-4. Complete installation and open Faemyr.
-5. Select **Settings → Music library → Add folder** to add your music.
+1. Download `Faemyr-<version>-Windows-x64-Setup.exe` and `SHA256SUMS.txt` from [Releases](https://github.com/berkcankara/FAEMYR/releases).
+2. Check the download: in PowerShell, in the download folder, run `Get-FileHash .\Faemyr-<version>-Windows-x64-Setup.exe` and compare the hash with the setup's line in `SHA256SUMS.txt` (letter case does not matter). If they differ, delete the file and download it again.
+3. Run the installer and choose the installation directory. The installer is not digitally signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time; choose **More info → Run anyway**.
+4. Select the Start menu and desktop shortcut options (both are selected by default).
+5. Complete installation and open Faemyr.
+6. Select **Settings → Music library → Add folder** to add your music.
+
+From 1.0.2 on, Faemyr installs later versions itself from **Update available** at the top right, and checks each download against `SHA256SUMS.txt` before installing it.
 
 The default location is `AppData\Local\Programs\Faemyr`. Administrator privileges and a separate .NET installation are not required. If you choose a different location, make sure your account can write to it.
 
@@ -79,9 +82,10 @@ When upgrading from Lyra, choose the existing installation directory. Your libra
 
 ## Portable edition
 
-1. Download the Windows x64 Portable ZIP from [Releases](https://github.com/berkcankara/FAEMYR/releases).
-2. Extract the **entire** archive into a writable folder.
-3. Open `Faemyr/Faemyr.exe` and add your music folders in Settings.
+1. Download `Faemyr-<version>-Windows-x64-Portable.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/berkcankara/FAEMYR/releases).
+2. Check the ZIP with `Get-FileHash` as above before extracting it.
+3. Extract the **entire** archive into a writable folder.
+4. Open `Faemyr/Faemyr.exe` and add your music folders in Settings. It is not digitally signed yet, so SmartScreen may ask once here too (**More info → Run anyway**).
 
 Keep the executable and its companion files together. Do not run the application directly from inside the ZIP. The required .NET runtime is bundled. The application creates a `data` folder for your library, preferences and cache; preserve it when upgrading.
 

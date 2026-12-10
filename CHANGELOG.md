@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.2
+
+- Updates install from inside Faemyr. Clicking the "Update available" badge, or the update button in Settings → Maintenance, asks once, downloads the new release, checks it against the release's SHA256SUMS.txt, installs it and reopens Faemyr. While it downloads, the badge shows the progress. The library, favorites, ratings, playlists and settings are kept.
+- A copy installed with the setup runs the new setup silently (no wizard and, as it installs per user, no administrator prompt); the setup now reopens Faemyr when it was started this way.
+- A portable copy downloads the portable ZIP and replaces its program files after Faemyr closes. Only files the new version ships are replaced: the data folder and files you added yourself, also inside tools, are left alone, and if anything fails the previous files are put back. A folder Faemyr cannot write to opens the download page instead.
+- Updating from 1.0.1 or earlier still goes through Settings once; from 1.0.2 on, updates are one click. `--app-update-test` covers the download checks, the archive checks, the file swap and its rollback, and the badge, offline.
+
+## 1.0.1
+
+- The update badge at the top right now reads "Update available" with a download icon, as a rounded accent pill, instead of "Faemyr <version>". The version is in its tooltip and accessible name. It still appears only when a newer Windows release is found. `--maintenance-test` checks the label, tooltip and height and saves an image of the title bar.
+- All tracks has the same Play button as the other collection pages. It plays the rows the page shows, after its smart and rating filters, in a random order, and is disabled when the filters leave nothing. `--page-play-test` covers every rating filter.
+- The lyrics in the right panel now fade toward lines scrolled out of view, as they already did in fullscreen. `--fullscreen-lyrics-test` scrolls long lyrics in the panel and checks which edges fade.
+
 ## 1.0.0
 
 - Faemyr for Windows leaves the 0.x numbering. It builds on 0.10.55 with the fixes below; data from earlier versions is used as is.

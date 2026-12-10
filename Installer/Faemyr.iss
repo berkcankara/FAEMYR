@@ -86,6 +86,9 @@ Name: "{userdesktop}\Faemyr"; Filename: "{app}\Faemyr.exe"; WorkingDir: "{app}";
 
 [Run]
 Filename: "{app}\Faemyr.exe"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
+; An update started from inside Faemyr runs this setup silently with /RELAUNCH
+; and opens Faemyr again when it has finished.
+Filename: "{app}\Faemyr.exe"; Flags: nowait; Check: RelaunchAfterUpdate
 
 ; There is deliberately no recursive uninstall-delete rule: the data folder
 ; is created by Faemyr, never shipped here, and retained on upgrade/uninstall.
@@ -94,4 +97,9 @@ Filename: "{app}\Faemyr.exe"; Description: "{cm:Launch}"; Flags: nowait postinst
 function IsLegacyInstall: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\Lyra.exe'));
+end;
+
+function RelaunchAfterUpdate: Boolean;
+begin
+  Result := WizardSilent and (Pos('/RELAUNCH', Uppercase(GetCmdTail)) > 0);
 end;

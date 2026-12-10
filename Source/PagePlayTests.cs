@@ -57,7 +57,7 @@ public static class PagePlayTests
    Rect Bounds(FrameworkElement element)=>element.TransformToAncestor(window).TransformBounds(new Rect(element.RenderSize));
    List<Track> Tracks()=>(List<Track>)typeof(MainWindow).GetMethod("PagePlayTracks",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,null)!;
    int favoriteAlbumTracks=all.Count(t=>favorites.IsAlbumFavorite(t.AlbumKey)),favoriteTracks=all.Count(t=>favorites.IsTrackFavorite(t.Path));
-   var pages=new (string Name,string View,string? Tab,string? Browse,int Expected)[]{("albums","albums",null,null,all.Count),("artists","artists",null,null,all.Count),("browse","browse","genre",null,all.Count),("browse-genre","browse","genre","jazz",all.Count(t=>TagFields.Genres(t).Contains("Jazz"))),("favorites-tracks","favorites","tracks",null,favoriteTracks),("favorites-albums","favorites","albums",null,favoriteAlbumTracks)};
+   var pages=new (string Name,string View,string? Tab,string? Browse,int Expected)[]{("albums","albums",null,null,all.Count),("artists","artists",null,null,all.Count),("tracks","tracks",null,null,all.Count),("browse","browse","genre",null,all.Count),("browse-genre","browse","genre","jazz",all.Count(t=>TagFields.Genres(t).Contains("Jazz"))),("favorites-tracks","favorites","tracks",null,favoriteTracks),("favorites-albums","favorites","albums",null,favoriteAlbumTracks)};
    Rect? first=null;
    foreach(var page in pages)
    {
@@ -81,7 +81,15 @@ public static class PagePlayTests
    foreach(var key in all.Select(t=>t.AlbumKey).Distinct())favorites.SetAlbumFavorite(key,false);await Show("favorites","albums");
    Check(button.IsVisible&&!button.IsEnabled,"With nothing to play the button is disabled");
    // Pages without it.
-   foreach(var other in new[]{"tracks","playlists","queue"}){await Show(other);Check(!button.IsVisible,"No page play button on "+other);}
+   // All tracks plays what its filters leave in the list.
+   await Show("tracks");var rating=Field<System.Windows.Controls.ComboBox>(window,"RatingFilter");int before=rating.SelectedIndex;
+   for(int i=0;i<rating.Items.Count;i++)
+   {
+    rating.SelectedIndex=i;await Task.Delay(50);window.UpdateLayout();var rows=Field<System.Windows.Controls.DataGrid>(window,"Tracks").Items.OfType<Track>().ToList();var page=Tracks();
+    Check(page.Count==rows.Count&&page.ToHashSet().SetEquals(rows)&&button.IsVisible&&button.IsEnabled==(rows.Count>0),$"All tracks plays the rows its rating filter shows ({i})",new{page=page.Count,rows=rows.Count,enabled=button.IsEnabled});
+   }
+   rating.SelectedIndex=before;
+   foreach(var other in new[]{"playlists","queue"}){await Show(other);Check(!button.IsVisible,"No page play button on "+other);}
    Set(window,"albumKey",all[0].AlbumKey);await Show("album");Check(!button.IsVisible&&Field<FrameworkElement>(window,"AlbumPlayButton").IsVisible,"The album page keeps its own play button");
    // A narrow window keeps the button inside the page.
    double TitleText(){var t=(System.Windows.Controls.TextBlock)title;return new FormattedText(t.Text,System.Globalization.CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface(t.FontFamily,t.FontStyle,t.FontWeight,t.FontStretch),t.FontSize,Brushes.Black,1).WidthIncludingTrailingWhitespace;}

@@ -4,18 +4,20 @@ using System.Windows.Controls;
 using System.Windows.Media;
 
 namespace Faemyr;
-// The play button in the header of the albums, artists, browse and favorites
-// pages: it plays the page's tracks in a random order. The order is shuffled
-// once into the queue, so the shuffle setting itself is left as it is.
+// The play button in the header of the albums, artists, all tracks, browse and
+// favorites pages: it plays the page's tracks in a random order. The order is
+// shuffled once into the queue, so the shuffle setting itself is left as it is.
 public partial class MainWindow
 {
- bool PagePlayAvailable=>view is "albums" or "artists" or "browse" or "favorites";
+ bool PagePlayAvailable=>view is "albums" or "artists" or "tracks" or "browse" or "favorites";
  // The tracks the page shows or stands for: the whole library on the album and
- // artist galleries and the browse overview, the chosen genre, year, composer
- // or folder inside browse, and the favorite tracks or albums of the open tab.
+ // artist galleries and the browse overview, the rows All tracks shows after its
+ // smart and rating filters, the chosen genre, year, composer or folder inside
+ // browse, and the favorite tracks or albums of the open tab.
  List<Track> PagePlayTracks()=>view switch
  {
   "albums" or "artists"=>library.ToList(),
+  "tracks"=>Tracks.Items.OfType<Track>().ToList(),
   "browse"=>browseValue.Length>0?BrowseSelection():library.ToList(),
   "favorites"=>favoritesTab=="albums"?library.Where(t=>favorites.IsAlbumFavorite(t.AlbumKey)).ToList():library.Where(t=>favorites.IsTrackFavorite(t.Path)).ToList(),
   _=>[]
@@ -23,6 +25,7 @@ public partial class MainWindow
  bool PagePlayHasTracks()=>view switch
  {
   "albums" or "artists"=>library.Count>0,
+  "tracks"=>Tracks.Items.OfType<Track>().Any(),
   "browse"=>browseValue.Length>0?library.Any(t=>LibraryBrowser.Matches(t,browseTab,browseValue)):library.Count>0,
   "favorites"=>favoritesTab=="albums"?library.Any(t=>favorites.IsAlbumFavorite(t.AlbumKey)):library.Any(t=>favorites.IsTrackFavorite(t.Path)),
   _=>false

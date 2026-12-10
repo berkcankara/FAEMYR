@@ -106,6 +106,12 @@ public static class FullscreenLyricsTests
    Check(Field<List<TextBlock>>(window,"lyricBlocks").First().Text=="Second track cached lyrics"&&!fetch.IsVisible,"A canceled request from the previous track cannot replace or hide the new lyrics");
    await Select(missing);L.Apply("en");Call(window,"ApplyLyricsPresentation");Check(Equals(fetch.Content,"Find lyrics"),"Fullscreen search button follows the application language");L.Apply("tr");
    Call(window,"ExitFullscreenPlayer");window.UpdateLayout();Check(!card.PlainPresentation&&Field<StackPanel>(window,"LyricsHeader").IsVisible&&Equals(fetch.Content,"İnternette bul"),"Leaving fullscreen restores the regular lyrics panel and search label");
+   // The right panel fades the lyrics toward lines scrolled out of view, as fullscreen does.
+   await Select(tracks[3]);plain.ScrollToHome();window.UpdateLayout();await Task.Delay(400);
+   byte Edge(int stop)=>plain.OpacityMask is System.Windows.Media.LinearGradientBrush mask?mask.GradientStops[stop].Color.A:(byte)255;
+   byte topAtStart=Edge(0),bottomAtStart=Edge(17);double scrollable=plain.ExtentHeight-plain.ViewportHeight;
+   plain.ScrollToVerticalOffset(scrollable/2);window.UpdateLayout();await Task.Delay(400);byte topInMiddle=Edge(0),bottomInMiddle=Edge(17);
+   Check(ScrollEdgeFade.GetEnabled(Field<ScrollViewer>(window,"LyricsScroll"))&&plain.IsVisible&&scrollable>20&&topAtStart==255&&bottomAtStart<128&&topInMiddle<128&&bottomInMiddle<128,$"Right-panel lyrics fade only toward lines out of view after leaving fullscreen (scrollable {scrollable:0}, top {topAtStart}->{topInMiddle}, bottom {bottomAtStart}->{bottomInMiddle})");
    // Untimed lyrics from the file keep an online search for timed lyrics.
    await Select(tracks[3]);
    Check(plain.IsVisible&&plain.Text.StartsWith("Long plain lyrics 0")&&fetch.IsVisible&&fetch.IsEnabled&&Equals(fetch.Content,"Zamanlı sözleri ara"),"Plain file lyrics still offer a search for timed lyrics");

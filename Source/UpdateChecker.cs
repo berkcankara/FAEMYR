@@ -4,7 +4,13 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Faemyr;
-public sealed record UpdateInfo(Version Version,string Tag,string PageUrl,string? SetupUrl,string? SetupName,long SetupBytes,string? SumsUrl);
+public sealed record UpdateInfo(Version Version,string Tag,string PageUrl,string? SetupUrl,string? SetupName,long SetupBytes,string? SumsUrl)
+{
+ // The portable ZIP of the same release, used to update a portable copy in place.
+ public string? PortableUrl{get;init;}
+ public string? PortableName{get;init;}
+ public long PortableBytes{get;init;}
+}
 public sealed class UpdatePreferences
 {
  public bool AutoCheck{get;set;}=true;
@@ -35,7 +41,8 @@ public static class UpdateChecker
   // A generic client name, as GitHub requires one; no personal details.
   client.DefaultRequestHeaders.UserAgent.ParseAdd("Faemyr-update-check");client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");return client;
  }
- public static bool InstalledWithSetup=>File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory,"unins000.exe"));
+ public static bool InstalledWithSetup=>IsSetupInstall(AppContext.BaseDirectory);
+ public static bool IsSetupInstall(string folder)=>File.Exists(System.IO.Path.Combine(folder,"unins000.exe"));
  public static Version Current=>Parse(AppBrand.Version)??new Version(0,0,0);
  public static Version? Parse(string? tag)
  {
@@ -65,7 +72,7 @@ public static class UpdateChecker
   string tag=release.TryGetProperty("tag_name",out var t)&&t.ValueKind==JsonValueKind.String?t.GetString()??"":"";
   if(Parse(tag) is not {} version)return null;
   string page=release.TryGetProperty("html_url",out var url)&&url.ValueKind==JsonValueKind.String?url.GetString()??ReleasesPage:ReleasesPage;
-  string? setupUrl=null,setupName=null,sumsUrl=null;long setupBytes=0;
+  string? setupUrl=null,setupName=null,sumsUrl=null,zipUrl=null,zipName=null;long setupBytes=0,zipBytes=0;
   if(release.TryGetProperty("assets",out var assets)&&assets.ValueKind==JsonValueKind.Array)
    foreach(var asset in assets.EnumerateArray())
    {
@@ -74,29 +81,45 @@ public static class UpdateChecker
     // Only the project's own GitHub downloads (the repository may be renamed).
     if(!link.StartsWith("https://github.com/"+Repository.Split('/')[0]+"/",StringComparison.OrdinalIgnoreCase))continue;
     if(name.EndsWith(SetupSuffix,StringComparison.OrdinalIgnoreCase)){setupUrl=link;setupName=name;setupBytes=asset.TryGetProperty("size",out var size)&&size.ValueKind==JsonValueKind.Number?size.GetInt64():0;}
+    else if(name.EndsWith(PortableSuffix,StringComparison.OrdinalIgnoreCase)){zipUrl=link;zipName=name;zipBytes=asset.TryGetProperty("size",out var size)&&size.ValueKind==JsonValueKind.Number?size.GetInt64():0;}
     else if(name.Equals("SHA256SUMS.txt",StringComparison.OrdinalIgnoreCase))sumsUrl=link;
    }
-  return setupUrl==null?null:new(version,tag,page,setupUrl,setupName,setupBytes,sumsUrl);
+  return setupUrl==null?null:new(version,tag,page,setupUrl,setupName,setupBytes,sumsUrl){PortableUrl=zipUrl,PortableName=zipName,PortableBytes=zipBytes};
  }
+ public const string PortableSuffix="-Windows-x64-Portable.zip";
  // Downloads the setup to a private temporary folder and checks it against
  // SHA256SUMS.txt from the same release. Throws if anything does not match.
- public static async Task<string> DownloadAsync(UpdateInfo update,IProgress<double>? progress=null,CancellationToken ct=default)
+ public static Task<string> DownloadAsync(UpdateInfo update,IProgress<double>? progress=null,CancellationToken ct=default)
  {
   if(update.SetupUrl==null||update.SetupName==null||update.SumsUrl==null)throw new InvalidOperationException("This release has no Windows setup with a checksum.");
+  return DownloadVerifiedAsync(update.SetupUrl,update.SetupName,update.SetupBytes,update.SumsUrl,progress,ct);
+ }
+ // The same for the portable ZIP.
+ public static Task<string> DownloadPortableAsync(UpdateInfo update,IProgress<double>? progress=null,CancellationToken ct=default)
+ {
+  if(update.PortableUrl==null||update.PortableName==null||update.SumsUrl==null)throw new InvalidOperationException("This release has no portable Windows ZIP with a checksum.");
+  return DownloadVerifiedAsync(update.PortableUrl,update.PortableName,update.PortableBytes,update.SumsUrl,progress,ct);
+ }
+ // Tests point downloads and unpacking at their own folder.
+ public static string? DownloadFolderOverride{get;set;}
+ public static string DownloadFolder=>DownloadFolderOverride??System.IO.Path.Combine(System.IO.Path.GetTempPath(),"Faemyr-update");
+ static async Task<string> DownloadVerifiedAsync(string url,string name,long bytes,string sumsUrl,IProgress<double>? progress,CancellationToken ct)
+ {
+  if(name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars())>=0)throw new InvalidDataException("The download has an invalid file name.");
   using var client=Client(TimeSpan.FromMinutes(10));
-  string sums=await client.GetStringAsync(update.SumsUrl,ct);
-  string expected=sums.Split('\n').Select(line=>line.Trim().Split(' ',2,StringSplitOptions.RemoveEmptyEntries)).Where(p=>p.Length==2&&p[1].Trim().TrimStart('*').Equals(update.SetupName,StringComparison.OrdinalIgnoreCase)).Select(p=>p[0].ToLowerInvariant()).FirstOrDefault()??throw new InvalidDataException("The setup is not listed in SHA256SUMS.txt.");
-  string folder=System.IO.Path.Combine(System.IO.Path.GetTempPath(),"Faemyr-update");Directory.CreateDirectory(folder);
-  string target=System.IO.Path.Combine(folder,update.SetupName),temp=target+".part";
-  using(var response=await client.GetAsync(update.SetupUrl,HttpCompletionOption.ResponseHeadersRead,ct))
+  string sums=await client.GetStringAsync(sumsUrl,ct);
+  string expected=sums.Split('\n').Select(line=>line.Trim().Split(' ',2,StringSplitOptions.RemoveEmptyEntries)).Where(p=>p.Length==2&&p[1].Trim().TrimStart('*').Equals(name,StringComparison.OrdinalIgnoreCase)).Select(p=>p[0].ToLowerInvariant()).FirstOrDefault()??throw new InvalidDataException($"{name} is not listed in SHA256SUMS.txt.");
+  string folder=DownloadFolder;Directory.CreateDirectory(folder);
+  string target=System.IO.Path.Combine(folder,name),temp=target+".part";
+  using(var response=await client.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,ct))
   {
-   response.EnsureSuccessStatusCode();long total=response.Content.Headers.ContentLength??update.SetupBytes;
+   response.EnsureSuccessStatusCode();long total=response.Content.Headers.ContentLength??bytes;
    await using var input=await response.Content.ReadAsStreamAsync(ct);await using var output=File.Create(temp);
    var buffer=new byte[81920];long done=0;int read;
    while((read=await input.ReadAsync(buffer,ct))>0){await output.WriteAsync(buffer.AsMemory(0,read),ct);done+=read;if(total>0)progress?.Report((double)done/total);}
   }
   string actual;using(var file=File.OpenRead(temp))actual=Convert.ToHexString(await SHA256.HashDataAsync(file,ct)).ToLowerInvariant();
-  if(actual!=expected){File.Delete(temp);throw new InvalidDataException("The downloaded setup does not match its published checksum; it was deleted.");}
+  if(actual!=expected){File.Delete(temp);throw new InvalidDataException($"The downloaded {name} does not match its published checksum; it was deleted.");}
   File.Move(temp,target,true);return target;
  }
 }

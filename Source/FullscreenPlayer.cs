@@ -36,7 +36,7 @@ public partial class MainWindow
   WindowFrame.BorderThickness=new Thickness(0);
   WindowRoot.Children.Remove(PlayerPanel);FullscreenControls.Content=PlayerPanel;UpdatePlayerBoxAlignment();
   lyricsRestoreParent=LyricsCard.Parent as Panel;lyricsRestoreIndex=lyricsRestoreParent?.Children.IndexOf(LyricsCard)??0;lyricsRestoreMargin=LyricsCard.Margin;lyricsRestoreTransform=LyricsCard.LayoutTransform;lyricsRestoreScrollHeight=LyricsScroll.MaxHeight;lyricsRestorePlainHeight=LyricsPlain.MaxHeight;lyricsRestoreCardHeight=LyricsCard.MaxHeight;
-  lyricsRestorePadding=LyricsCard.Padding;lyricsRestoreParent?.Children.Remove(LyricsCard);FullscreenLyricsHost.Content=LyricsCard;LyricsCard.Margin=new Thickness(0);LyricsCard.Padding=new Thickness(0);LyricsCard.PlainPresentation=true;ScrollEdgeFade.SetEnabled(LyricsScroll,true);ScrollEdgeFade.SetEnabled(LyricsPlain,true);ApplyLyricsPresentation();
+  lyricsRestorePadding=LyricsCard.Padding;lyricsRestoreParent?.Children.Remove(LyricsCard);FullscreenLyricsHost.Content=LyricsCard;LyricsCard.Margin=new Thickness(0);LyricsCard.Padding=new Thickness(0);LyricsCard.PlainPresentation=true;ApplyLyricsPresentation();
   TitleBar.Visibility=WindowRoot.Visibility=Visibility.Collapsed;FullscreenRoot.Visibility=Visibility.Visible;UpdateFullscreenLayout();UpdateLyricsVisibility();lyricActive=-2;UpdateLyricsPlayback();FullscreenRoot.Focus();
   FullscreenIcon.Icon="fullscreen-exit";FullscreenButton.ToolTip=L.T("Tam ekrandan çık (Esc / F11)");UpdateFullscreenAmbience();StartFullscreenGlass();ApplyFullscreenVisualizer(false);StartFullscreenControlsAutoHide();
   if(WindowState==WindowState.Maximized)RefreshMaximizedFrame();else SystemCommands.MaximizeWindow(this);
@@ -50,7 +50,7 @@ public partial class MainWindow
  {
   if(!fullscreenPlayer)return;
   bool keepGlass=animateGlass&&fullscreenGlassActive&&fullscreenGlass is {} layer&&layer.Visibility==Visibility.Visible&&layer.Progress>0&&SystemParameters.ClientAreaAnimation&&IsVisible;
-  ResetFullscreenArtworkMotion();fullscreenPlayer=false;ResetFullscreenVisualizer();if(!keepGlass)ResetFullscreenGlass();fullscreenGlassActive=false;StopFullscreenControlsAutoHide();StopFullscreenAmbience();SmoothScroll.Cancel(LyricsScroll);ScrollEdgeFade.SetEnabled(LyricsScroll,false);ScrollEdgeFade.SetEnabled(LyricsPlain,false);
+  ResetFullscreenArtworkMotion();fullscreenPlayer=false;ResetFullscreenVisualizer();if(!keepGlass)ResetFullscreenGlass();fullscreenGlassActive=false;StopFullscreenControlsAutoHide();StopFullscreenAmbience();SmoothScroll.Cancel(LyricsScroll);
   FullscreenControls.Content=null;WindowRoot.Children.Add(PlayerPanel);FullscreenLyricsHost.Content=null;UpdatePlayerBoxAlignment();if(keepGlass)ContinueGlassOutsideFullscreen();
   if(lyricsRestoreParent!=null)lyricsRestoreParent.Children.Insert(Math.Clamp(lyricsRestoreIndex,0,lyricsRestoreParent.Children.Count),LyricsCard);
   LyricsCard.Margin=lyricsRestoreMargin;LyricsCard.LayoutTransform=lyricsRestoreTransform;LyricsScroll.MaxHeight=lyricsRestoreScrollHeight;LyricsPlain.MaxHeight=lyricsRestorePlainHeight;LyricsCard.MaxHeight=lyricsRestoreCardHeight;LyricsCard.Padding=lyricsRestorePadding;LyricsCard.PlainPresentation=false;ApplyLyricsPresentation();

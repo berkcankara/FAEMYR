@@ -3,6 +3,7 @@
  [string]$AppDirectory=(Join-Path (Split-Path $PSScriptRoot) 'App'),
  [string]$OutputDirectory=(Join-Path (Split-Path $PSScriptRoot) '.artifacts'),
  [switch]$TestBuild,
+ [switch]$IncludeTestPortable,
  # Optional code signing: the SHA-1 thumbprint of a code-signing certificate in
  # the current user's store, and signtool.exe from the Windows SDK. Without a
  # thumbprint the packages are built unsigned, as before.
@@ -28,6 +29,8 @@ if(Test-Path -LiteralPath $payload){throw 'Payload directory already exists; cho
 [void](New-Item -ItemType Directory -Path $payload)
 foreach($file in (Get-ChildItem -LiteralPath $appRoot -Recurse -File)){
  $relative=Get-RelativePath $appRoot $file.FullName
+ if($relative-match '(?i)(^|[\\/])\.faemyr-|^faemyr-files\.json$'){continue}
+ if($file.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'A payload input is a reparse point.'}
  if($relative-match '(?i)^Lyra\.(exe|dll|deps\.json|runtimeconfig\.json|pdb)$'){continue}
  if($relative-match '(?i)(^|[\\/])(data|cache|artist-photos|waveforms|lyrics)([\\/]|$)|\.(pdb|log|tmp|db|db-wal|db-shm)$'){continue}
  $target=Join-Path $payload $relative
@@ -57,6 +60,9 @@ foreach($required in @("licenses/sources/ffmpeg-$ffmpegRelease.tar.xz",'licenses
  if(-not(Test-Path -LiteralPath (Join-Path $payload $required))){throw ('Missing licence or source file: '+$required)}
 }
 if((Get-Content -LiteralPath (Join-Path $payload 'licenses/FFmpeg-build.txt') -Raw) -notmatch [regex]::Escape("ffmpeg version $ffmpegRelease-faemyr")){throw 'licenses/FFmpeg-build.txt does not describe the shipped FFmpeg.'}
+$signing=-not [string]::IsNullOrWhiteSpace($SignCertificateThumbprint)
+$signingNote=if($signing){'Uygulama ve kurulum paketi Authenticode ile imzalanmıştır. / Authenticode-signed application and installer.'}
+ else{'Uygulama ve kurulum paketi dijital olarak imzalanmamıştır. / The application and installer are unsigned.'}
 $readme=@"
 FAEMYR $version - Windows x64
 
@@ -83,29 +89,45 @@ Close Faemyr and back up data before updating. Updates and uninstall preserve th
 When switching from portable, copy your old data folder into the new installation with Faemyr closed.
 
 Windows 10 1809+ / Windows 11, x64. Windows 10 üzerinde doğrudan test yapılmadı.
-Uygulama ve kurulum paketi dijital olarak imzalanmamıştır.
+$signingNote
 © 2026 Berkcan Kara. Tüm hakları saklıdır / All rights reserved. See LICENSE.txt.
 Third-party notices: THIRD-PARTY-NOTICES.md. Licence texts and the corresponding
 source code of FFmpeg and TagLibSharp are in the licenses folder.
 "@
 [IO.File]::WriteAllText((Join-Path $payload 'readme.txt'),$readme,[Text.UTF8Encoding]::new($false))
-$signing=-not [string]::IsNullOrWhiteSpace($SignCertificateThumbprint)
 if($signing){
+ $SignCertificateThumbprint=$SignCertificateThumbprint.Replace(' ','')
+ if($SignCertificateThumbprint -notmatch '^[a-fA-F0-9]{40}$'){throw 'A valid code-signing certificate thumbprint is required.'}
+ $certificate=Get-Item -LiteralPath ('Cert:\CurrentUser\My\'+$SignCertificateThumbprint) -ErrorAction Stop
+ if(-not $certificate.HasPrivateKey){throw 'The signing certificate has no private key.'}
  if([string]::IsNullOrWhiteSpace($SignToolPath)){$SignToolPath=(Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue|Where-Object FullName -match '\\x64\\'|Sort-Object FullName -Descending|Select-Object -First 1).FullName}
  if(-not $SignToolPath -or -not(Test-Path -LiteralPath $SignToolPath)){throw 'signtool.exe was not found; pass -SignToolPath.'}
  $signArgs=@('sign','/sha1',$SignCertificateThumbprint,'/fd','sha256','/tr',$TimestampUrl,'/td','sha256')
  # Faemyr's own binaries; third-party tools keep their publishers' signatures.
- foreach($own in @('Faemyr.exe','Faemyr.dll')){& $SignToolPath @signArgs (Join-Path $payload $own);if($LASTEXITCODE-ne 0){throw ('Signing failed: '+$own)}}
+ foreach($own in @('Faemyr.exe','Faemyr.dll')){
+  $binary=Join-Path $payload $own
+  & $SignToolPath @signArgs $binary
+  if($LASTEXITCODE-ne 0){throw ('Signing failed: '+$own)}
+  $verification=Get-AuthenticodeSignature -LiteralPath $binary
+  if($verification.Status -ne 'Valid' -or $verification.SignerCertificate.Thumbprint -ne $SignCertificateThumbprint){throw ('Signature verification failed: '+$own)}
+ }
 }
-$files=@(Get-ChildItem -LiteralPath $payload -Recurse -File)
+$files=@(Get-ChildItem -LiteralPath $payload -Recurse -File | Sort-Object FullName)
 if($files | Where-Object { (Get-RelativePath $payload $_.FullName)-match '(?i)(^|[\\/])(data|Source|bin|obj)([\\/]|$)|\.(pdb|db|db-wal|db-shm)$' }){throw 'Forbidden private or development files in payload.'}
+$managed=@(foreach($file in $files){
+ [ordered]@{Path=(Get-RelativePath $payload $file.FullName).Replace('\','/');Length=$file.Length;Sha256=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+})
+$manifest=[ordered]@{Schema=1;Version=$version;Files=$managed} | ConvertTo-Json -Depth 4
+$manifestPath=Join-Path $payload 'faemyr-files.json'
+[IO.File]::WriteAllText($manifestPath,$manifest,[Text.UTF8Encoding]::new($false))
+$files+=Get-Item -LiteralPath $manifestPath
 $compileArgs=@("/DAppVersion=$version","/DPayloadDir=$payload","/DReleaseDir=$outputRoot")
 if($TestBuild){$compileArgs+='/DTestBuild'}
 # Inno Setup signs the setup and its uninstaller through a named sign tool.
 if($signing){$compileArgs+='/DSign';$compileArgs+=('/Sfaemyrsign="'+$SignToolPath+'" '+(($signArgs|ForEach-Object{if($_ -match '\s'){'"'+$_+'"'}else{$_}}) -join ' ')+' $f')}
 & $CompilerPath @compileArgs (Join-Path $PSScriptRoot 'Faemyr.iss')
 if($LASTEXITCODE-ne 0){throw 'Installer compilation failed.'}
-if(-not $TestBuild){
+if(-not $TestBuild -or $IncludeTestPortable){
  $zip=Join-Path $outputRoot ('Faemyr-'+$version+'-Windows-x64-Portable.zip')
  if(Test-Path -LiteralPath $zip){throw 'Portable archive already exists.'}
  $archive=[IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Create)
@@ -115,7 +137,8 @@ if(-not $TestBuild){
  [IO.File]::WriteAllLines((Join-Path $outputRoot 'SHA256SUMS.txt'),[string[]]$hashes,[Text.UTF8Encoding]::new($false))
 }
 $setupFile=Get-ChildItem -LiteralPath $outputRoot -Filter '*-Setup.exe' -File|Select-Object -First 1
-$signature=if($setupFile){(Get-AuthenticodeSignature -LiteralPath $setupFile.FullName).Status.ToString()}else{'NoSetup'}
-if($signing-and $signature-ne 'Valid'){throw ('The setup signature is not valid: '+$signature)}
+$setupSignature=if($setupFile){Get-AuthenticodeSignature -LiteralPath $setupFile.FullName}else{$null}
+$signature=if($setupSignature){$setupSignature.Status.ToString()}else{'NoSetup'}
+if($signing-and ($signature-ne 'Valid' -or $setupSignature.SignerCertificate.Thumbprint -ne $SignCertificateThumbprint)){throw ('The setup signature is not valid: '+$signature)}
 if(-not $signing){Write-Warning 'Built unsigned: Windows SmartScreen will warn on install. Pass -SignCertificateThumbprint to sign.'}
 [ordered]@{Version=$version;Payload=$payload;Files=$files.Count;UserDataIncluded=$false;BinarySha256=(Get-FileHash -LiteralPath (Join-Path $payload 'Faemyr.dll')).Hash;TestBuild=[bool]$TestBuild;FFmpeg=$ffmpegRelease+' (LGPL-2.1-or-later)';Signed=$signing;SetupSignature=$signature}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $outputRoot 'package-checks.json')

@@ -7,6 +7,7 @@ namespace Faemyr;
 public partial class MainWindow
 {
  bool libraryReady;
+ internal Action? ConfirmUpdateStartup{get;init;}
  BitrateQueue? bitrates;
  readonly DispatcherTimer searchDelay=new(){Interval=TimeSpan.FromMilliseconds(160)};
  async void LoadLibrary(object sender,RoutedEventArgs e)
@@ -60,6 +61,10 @@ public partial class MainWindow
    // First-page thumbnails are included in the diagnostic, not just the empty shell.
    if(StartupMetrics.Enabled){await ThumbnailCache.WhenIdle();StartupMetrics.Finish(this,library.Count);return;}
    InitializeFolderWatching();await RefreshDevicesAsync();StartDeviceMonitoring();
+   if(!closed&&libraryReady&&sessionReady&&IsVisible)ConfirmUpdateStartup?.Invoke();
+#if UPDATE_INTEGRATION_TEST
+   if(!closed&&libraryReady&&sessionReady&&IsVisible)UpdateIntegrationHooks.Started();
+#endif
    if(!closed&&playerPreferences.AutoPlayOnStartup&&resumePrepared&&now!=null&&playCts==null&&!audio.IsPlaying&&!audio.IsPaused)await PlayTrack(now,TimeSpan.FromSeconds(resumeSeconds));
    // Existing waveforms load with their album/list; new imports still analyze automatically.
   }

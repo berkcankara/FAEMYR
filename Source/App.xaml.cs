@@ -9,9 +9,24 @@ public partial class App : Application
   // Old portable and installer shortcuts still work, but the actual Windows
   // process/session always belongs to the renamed executable.
   if(AppBrand.ForwardLegacyLaunch(e.Args)){Shutdown(0);return;}
+  AppUpdater.RestoreHelperWorkingDirectory(e.Args);
   L.Load();
+#if UPDATE_INTEGRATION_TEST
+  UpdateIntegrationHooks.Configure();
+  if(UpdateIntegrationHooks.CrashStartup(e.Args)){Environment.Exit(57);return;}
+  if(UpdateIntegrationHooks.Enabled&&e.Args is ["--update-fixture"]){UpdateIntegrationHooks.Seed();Shutdown(0);return;}
+  if(UpdateIntegrationHooks.Enabled&&e.Args is ["--update-unpack-fixture",var archive]){Shutdown(UpdateIntegrationHooks.Unpack(archive));return;}
+  if(UpdateIntegrationHooks.Enabled&&e.Args is ["--update-network-fixture"]){Shutdown(await UpdateIntegrationHooks.TestNetwork());return;}
+#endif
   // An update unpacked by the previous version: replace that copy's program files, then open it.
   if(e.Args.Length>=3&&e.Args[0]==AppUpdater.ApplyArgument&&int.TryParse(e.Args[2],out int updating)){Shutdown(AppUpdater.RunApply(e.Args[1],updating,!e.Args.Contains("--no-relaunch")));return;}
+  if(e.Args.Length>=5&&e.Args[0]==AppUpdater.SetupArgument&&int.TryParse(e.Args[2],out int installing)&&UpdateChecker.Parse(e.Args[4]) is {} version)
+  {Shutdown(AppUpdater.RunSetup(e.Args[1],installing,e.Args[3],version,!e.Args.Contains("--no-relaunch")));return;}
+  if(e.Args.Length>=2&&e.Args[0]==AppUpdater.RecoverArgument)
+  {
+   int? waiting=e.Args.Length>2&&int.TryParse(e.Args[2],out int pid)?pid:null;
+   Shutdown(AppUpdater.RunRecovery(e.Args[1],waiting,!e.Args.Contains("--no-relaunch")));return;
+  }
   // Test and benchmark runs never contact lyric services on their own; a test
   // that exercises automatic search clears this flag and injects a mock.
   if(e.Args.Length>0&&(e.Args[0].EndsWith("-test")||e.Args[0]=="--startup-benchmark")&&Environment.GetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE")==null)Environment.SetEnvironmentVariable("FAEMYR_LYRICS_OFFLINE","1");
@@ -88,10 +103,15 @@ public partial class App : Application
   if(e.Args.Length>=2&&e.Args[0]=="--audio-check"){try{await AudioDiagnostics.Run(e.Args[1]);Shutdown(0);}catch(Exception ex){System.IO.Directory.CreateDirectory(e.Args[1]);System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"audio-error.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Length >= 2 && e.Args[0] == "--self-test") { try { await SelfTest.Run(e.Args[1]); Shutdown(0); } catch(Exception ex) { System.IO.File.WriteAllText(System.IO.Path.Combine(e.Args[1],"test-error.txt"),ex.ToString()); Shutdown(1); } return; }
   ErrorLog.Install(this);
+  if(!AppUpdater.BeforeStartup(e.Args,out Action? confirmUpdateStartup)){Shutdown(1);return;}
   // A restore chosen in Settings → Maintenance happens here, before anything is loaded.
   if(e.Args.Length==0||e.Args[0]=="--after-exit"||e.Args[0]=="--register-windows-app")DataBackup.ApplyPendingRestore();
   if(e.Args.Length>=2&&e.Args[0]=="--startup-benchmark")StartupMetrics.Start(e.Args[1]);
   if(!StartupMetrics.Enabled&&e.Args.Contains("--register-windows-app"))DesktopApplicationRegistration.RegisterCurrent();
-  Themes.Load();var main=new MainWindow();if(StartupMetrics.Enabled){main.Opacity=0;main.ShowInTaskbar=false;}main.Show();
+  Themes.Load();var main=new MainWindow{ConfirmUpdateStartup=confirmUpdateStartup};
+#if UPDATE_INTEGRATION_TEST
+  if(UpdateIntegrationHooks.Enabled){main.Opacity=0;main.ShowInTaskbar=false;}
+#endif
+  if(StartupMetrics.Enabled){main.Opacity=0;main.ShowInTaskbar=false;}main.Show();
  }
 }

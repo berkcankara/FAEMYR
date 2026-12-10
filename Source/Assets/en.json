@@ -1271,6 +1271,7 @@
   " hazır · indirme sayfasını açmak için tıkla": " is ready · click to open the download page",
   "Kuruluyor…": "Installing…",
   "Güncelleme indirilemedi: ": "The update could not be downloaded: ",
+  "Güncelleme tamamlanamadı. Ayrıntılar hata günlüğünde.": "The update could not finish. See the error log for details.",
   "Faemyr {0} sürümüne güncelle": "Update to Faemyr {0}",
   "Güncelleme tamamlanamadı; Faemyr'in önceki sürümü olduğu gibi duruyor. Ayrıntılar hata günlüğünde.": "The update could not be completed; the previous version of Faemyr is unchanged. Details are in the error log."
 }

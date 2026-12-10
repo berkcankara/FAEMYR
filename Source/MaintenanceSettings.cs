@@ -28,8 +28,6 @@ public partial class MainWindow
   {
    try
    {
-    // A finished update leaves the old program files and the unpacked copy behind.
-    if(!AppBrand.Offline("UPDATE"))_=Task.Run(async ()=>{await Task.Delay(TimeSpan.FromSeconds(30));AppUpdater.CleanUp(AppContext.BaseDirectory);});
     // Well after startup, and never in test or benchmark runs.
     await Task.Delay(TimeSpan.FromSeconds(20),maintenanceCancel.Token);
     if(updatePreferences.AutoCheck&&!AppBrand.Offline("UPDATE")&&DateTimeOffset.Now-updatePreferences.LastCheck>TimeSpan.FromHours(20))await CheckForUpdate(false);
@@ -91,29 +89,47 @@ public partial class MainWindow
   bool yes=ConfirmUpdate?.Invoke(owner,question)??MessageBox.Show(owner,question,"Faemyr",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes;
   if(!yes)return null;
   void Show(string text){updateProgress=text;ShowUpdateBadge();maintenanceStatus?.Invoke(text);}
+  string? download=null,unpackedFolder=null;
+  bool handedOff=false;
   try
   {
    Show(L.T("İndiriliyor")+" · 0 %");
    var progress=new Progress<double>(p=>Show(L.T("İndiriliyor")+$" · {p*100:0} %"));
    ProcessStartInfo start;
-   if(method==AppUpdater.Method.Setup)start=AppUpdater.SetupStart(await UpdateChecker.DownloadAsync(update,progress,maintenanceCancel.Token));
+   if(method==AppUpdater.Method.Setup)
+   {
+    string setup=download=await UpdateChecker.DownloadAsync(update,progress,maintenanceCancel.Token);
+    Show(L.T("Hazırlanıyor…"));
+    start=await Task.Run(()=>AppUpdater.PrepareSetup(setup,AppContext.BaseDirectory,update.Version,Environment.ProcessId,maintenanceCancel.Token),maintenanceCancel.Token);
+   }
    else
    {
-    string zip=await UpdateChecker.DownloadPortableAsync(update,progress,maintenanceCancel.Token);
+    string zip=download=await UpdateChecker.DownloadPortableAsync(update,progress,maintenanceCancel.Token);
     Show(L.T("Hazırlanıyor…"));
-    string unpacked=await Task.Run(()=>AppUpdater.Unpack(zip,update.Version),maintenanceCancel.Token);
+    string unpacked=unpackedFolder=await Task.Run(()=>AppUpdater.Unpack(zip,update.Version,maintenanceCancel.Token),maintenanceCancel.Token);
+    UpdateChecker.DiscardWorkspace(Path.GetDirectoryName(zip));download=null;
     start=AppUpdater.PortableStart(unpacked,AppContext.BaseDirectory,Environment.ProcessId);
    }
    Show(L.T("Kuruluyor…"));
-   if(LaunchUpdate is {} launch)launch(start);else Process.Start(start);
+   if(LaunchUpdate is {} launch)launch(start);
+   else using(Process.Start(start)??throw new IOException("The update helper could not start.")){}
+   handedOff=true;
    settingsWindow?.Close();Close();
    return L.T("Kuruluyor…");
   }
   catch(OperationCanceledException){updateProgress=null;ShowUpdateBadge();return null;}
-  catch(Exception ex)when(ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+  catch(Exception ex)when(ex is HttpRequestException||AppUpdater.Expected(ex))
   {
    ErrorLog.Write("Update download",ex);updateProgress=null;ShowUpdateBadge();
    string message=L.T("Güncelleme indirilemedi: ")+ex.Message;maintenanceStatus?.Invoke(message);return message;
+  }
+  finally
+  {
+   if(!handedOff)
+   {
+    if(download!=null)UpdateChecker.DiscardWorkspace(Path.GetDirectoryName(download));
+    if(unpackedFolder!=null)UpdateChecker.DiscardWorkspace(Path.GetDirectoryName(unpackedFolder));
+   }
   }
  }
  Action<string>? maintenanceStatus;

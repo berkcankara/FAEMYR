@@ -85,7 +85,7 @@ public static class MaintenanceTests
   Check(leak<0&&!all.Contains(music,StringComparison.OrdinalIgnoreCase)&&!all.Contains(profile,StringComparison.OrdinalIgnoreCase)&&all.Contains("flac: 1")&&all.Contains("96 kHz")&&all.Contains("<music folder 1>\\….flac"),"No track, album or folder names leave in the package; format statistics and file types do",new{leak=leak<0?"":all.Substring(Math.Max(0,leak-80),Math.Min(160,all.Length-Math.Max(0,leak-80)))});
   // 4. Updates.
   var current=UpdateChecker.Current;string newer=$"v{current.Major}.{current.Minor}.{current.Build+1}",older=$"v{current.Major}.{current.Minor}.{Math.Max(0,current.Build-1)}";
-  byte[] setupBytes=[1,2,3,4];string hash=Convert.ToHexString(SHA256.HashData(setupBytes)).ToLowerInvariant();string sums=$"{hash}  Faemyr-{newer.TrimStart('v')}-Windows-x64-Setup.exe\n0000  other.zip\n";
+  byte[] setupBytes=[1,2,3,4];string hash=Convert.ToHexString(SHA256.HashData(setupBytes)).ToLowerInvariant();string sums=$"{hash}  Faemyr-{newer.TrimStart('v')}-Windows-x64-Setup.exe\n{new string('0',64)}  other.zip\n";
   string latest=Release(newer);bool corrupt=false;
   var network=new FakeNetwork(url=>url==UpdateChecker.ReleasesApi?Json(latest.StartsWith("{\"tag_name\"")?List(latest):latest):url.EndsWith("SHA256SUMS.txt")?new(HttpStatusCode.OK){Content=new StringContent(sums)}:url.EndsWith("Setup.exe")?new(HttpStatusCode.OK){Content=new ByteArrayContent(corrupt?[9,9,9,9]:setupBytes)}:new(HttpStatusCode.NotFound));
   UpdateChecker.HandlerFactory=()=>network;
@@ -104,9 +104,33 @@ public static class MaintenanceTests
   Check(mixed!=null&&mixed.Tag==newer&&mixed.SetupName!.EndsWith(UpdateChecker.SetupSuffix),"With a newer macOS release listed first, the newest Windows release is offered",new{mixed?.Tag,mixed?.SetupName});
   latest=List(Release(newer),Release(newest,prerelease:true),MacRelease(newest,prerelease:true));Check((await UpdateChecker.CheckAsync())?.Tag==newer,"Pre-releases beside a final release are skipped");
   latest=List(ForeignRelease(newest));Check(await UpdateChecker.CheckAsync()==null,"A setup only on a look-alike host is not offered");
+  latest=List(Release(newest).Replace("/"+UpdateChecker.Repository+"/releases/download/","/other/FAEMYR/releases/download/"));
+  Check(await UpdateChecker.CheckAsync()==null,"A GitHub release asset from a different repository is not offered");
+  latest=List(Release(newest).Replace("/download/"+newest+"/","/download/"+newer+"/"));
+  Check(await UpdateChecker.CheckAsync()==null,"An asset from a different tag is not offered");
+  latest=List(Release(newest).Replace("Setup.exe\"}","Setup.exe?redirect=1\"}"));
+  Check(await UpdateChecker.CheckAsync()==null,"An asset URL with a query string is not offered");
   latest=List(Release(older),Release(newer),Release($"v{current.ToString(3)}"));Check((await UpdateChecker.CheckAsync())?.Tag==newer,"The newest Windows release is chosen whatever the list order");
   latest=Release(newer);var info=(await UpdateChecker.CheckAsync())!;string setup=await UpdateChecker.DownloadAsync(info);
   Check(File.Exists(setup)&&File.ReadAllBytes(setup).SequenceEqual(setupBytes),"A setup matching SHA256SUMS.txt is downloaded",new{setup=Path.GetFileName(setup)});
+  var requests=network.Requests.Count;
+  bool crossAsset=false;
+  try{await UpdateChecker.DownloadAsync(info with{SetupUrl=info.SetupUrl!.Replace(info.SetupName!,"another.exe")});}
+  catch(InvalidDataException){crossAsset=true;}
+  Check(crossAsset&&network.Requests.Count==requests,"A mismatched asset URL is rejected before any download");
+  string goodSums=sums;
+  foreach(var (invalid,reason) in new[]{
+   ($"{hash}  unlisted.zip\n","missing asset"),
+   ($"00  {info.SetupName}\n","malformed digest"),
+   ($"{hash}  {info.SetupName}\n{hash}  {info.SetupName!.ToUpperInvariant()}\n","duplicate case-insensitive name"),
+   ($"{hash}  {info.SetupName}\n{new string('0',64)}  {info.SetupName}\n","conflicting digest"),
+   ($"{hash}  {info.SetupName}\n{hash}  ../other.zip\n","malformed unrelated entry")})
+  {
+   sums=invalid;bool invalidManifest=false;
+   try{await UpdateChecker.DownloadAsync(info);}catch(InvalidDataException){invalidManifest=true;}
+   Check(invalidManifest,"The checksum manifest rejects a "+reason);
+  }
+  sums=goodSums;
   corrupt=true;File.Delete(setup);bool rejected=false;try{await UpdateChecker.DownloadAsync(info);}catch(InvalidDataException){rejected=true;}
   Check(rejected&&!File.Exists(setup)&&!File.Exists(setup+".part"),"A setup that does not match its checksum is rejected and deleted");
   var failing=new FakeNetwork(_=>throw new HttpRequestException("offline"));UpdateChecker.HandlerFactory=()=>failing;bool offline=false;try{await UpdateChecker.CheckAsync();}catch(HttpRequestException){offline=true;}Check(offline,"Being offline surfaces as an error to show, never a crash");

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace Faemyr;
@@ -37,7 +38,7 @@ public static class UpdateChecker
  public static Func<HttpMessageHandler>? HandlerFactory{get;set;}
  static HttpClient Client(TimeSpan timeout)
  {
-  var client=HandlerFactory is {} factory?new HttpClient(factory(),true):new HttpClient();client.Timeout=timeout;
+  var client=HandlerFactory is {} factory?new HttpClient(factory(),false):new HttpClient(new HttpClientHandler{AllowAutoRedirect=false});client.Timeout=timeout;
   // A generic client name, as GitHub requires one; no personal details.
   client.DefaultRequestHeaders.UserAgent.ParseAdd("Faemyr-update-check");client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");return client;
  }
@@ -70,56 +71,157 @@ public static class UpdateChecker
   if(release.ValueKind!=JsonValueKind.Object)return null;
   if(release.TryGetProperty("draft",out var draft)&&draft.ValueKind!=JsonValueKind.False||release.TryGetProperty("prerelease",out var pre)&&pre.ValueKind!=JsonValueKind.False)return null;
   string tag=release.TryGetProperty("tag_name",out var t)&&t.ValueKind==JsonValueKind.String?t.GetString()??"":"";
-  if(Parse(tag) is not {} version)return null;
-  string page=release.TryGetProperty("html_url",out var url)&&url.ValueKind==JsonValueKind.String?url.GetString()??ReleasesPage:ReleasesPage;
+  if(Parse(tag) is not {} version||tag!="v"+version.ToString(3))return null;
+  string page=$"https://github.com/{Repository}/releases/tag/{tag}";
   string? setupUrl=null,setupName=null,sumsUrl=null,zipUrl=null,zipName=null;long setupBytes=0,zipBytes=0;
+  var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   if(release.TryGetProperty("assets",out var assets)&&assets.ValueKind==JsonValueKind.Array)
    foreach(var asset in assets.EnumerateArray())
    {
-    if(asset.ValueKind!=JsonValueKind.Object||!asset.TryGetProperty("name",out var n)||!asset.TryGetProperty("browser_download_url",out var l))continue;
+    if(asset.ValueKind!=JsonValueKind.Object||!asset.TryGetProperty("name",out var n)||n.ValueKind!=JsonValueKind.String||
+       !asset.TryGetProperty("browser_download_url",out var l)||l.ValueKind!=JsonValueKind.String)continue;
     string name=n.GetString()??"",link=l.GetString()??"";
-    // Only the project's own GitHub downloads (the repository may be renamed).
-    if(!link.StartsWith("https://github.com/"+Repository.Split('/')[0]+"/",StringComparison.OrdinalIgnoreCase))continue;
-    if(name.EndsWith(SetupSuffix,StringComparison.OrdinalIgnoreCase)){setupUrl=link;setupName=name;setupBytes=asset.TryGetProperty("size",out var size)&&size.ValueKind==JsonValueKind.Number?size.GetInt64():0;}
-    else if(name.EndsWith(PortableSuffix,StringComparison.OrdinalIgnoreCase)){zipUrl=link;zipName=name;zipBytes=asset.TryGetProperty("size",out var size)&&size.ValueKind==JsonValueKind.Number?size.GetInt64():0;}
-    else if(name.Equals("SHA256SUMS.txt",StringComparison.OrdinalIgnoreCase))sumsUrl=link;
+    string setup=AssetName(version,SetupSuffix),zip=AssetName(version,PortableSuffix);
+    if(name!=setup&&name!=zip&&name!=SumsName)continue;
+    if(!seen.Add(name)||!IsAssetUrl(link,tag,name))return null;
+    long size=asset.TryGetProperty("size",out var value)&&value.ValueKind==JsonValueKind.Number&&value.TryGetInt64(out var length)?length:0;
+    if(size<0||size>MaxAssetBytes)return null;
+    if(name==setup){setupUrl=link;setupName=name;setupBytes=size;}
+    else if(name==zip){zipUrl=link;zipName=name;zipBytes=size;}
+    else sumsUrl=link;
    }
   return setupUrl==null?null:new(version,tag,page,setupUrl,setupName,setupBytes,sumsUrl){PortableUrl=zipUrl,PortableName=zipName,PortableBytes=zipBytes};
  }
  public const string PortableSuffix="-Windows-x64-Portable.zip";
+ const string SumsName="SHA256SUMS.txt";
+ const long MaxAssetBytes=2L*1024*1024*1024;
+ const int MaxManifestBytes=64*1024;
+ internal static TimeSpan DownloadTimeout{get;set;}=TimeSpan.FromMinutes(10);
+ internal static TimeSpan IdleTimeout{get;set;}=TimeSpan.FromSeconds(30);
+ static string AssetName(Version version,string suffix)=>$"Faemyr-{version.ToString(3)}{suffix}";
+ static bool IsAssetUrl(string url,string tag,string name)=>
+  string.Equals(url,$"https://github.com/{Repository}/releases/download/{tag}/{name}",StringComparison.Ordinal);
  // Downloads the setup to a private temporary folder and checks it against
  // SHA256SUMS.txt from the same release. Throws if anything does not match.
  public static Task<string> DownloadAsync(UpdateInfo update,IProgress<double>? progress=null,CancellationToken ct=default)
  {
   if(update.SetupUrl==null||update.SetupName==null||update.SumsUrl==null)throw new InvalidOperationException("This release has no Windows setup with a checksum.");
-  return DownloadVerifiedAsync(update.SetupUrl,update.SetupName,update.SetupBytes,update.SumsUrl,progress,ct);
+  return DownloadVerifiedAsync(update,update.SetupUrl,update.SetupName,update.SetupBytes,SetupSuffix,progress,ct);
  }
  // The same for the portable ZIP.
  public static Task<string> DownloadPortableAsync(UpdateInfo update,IProgress<double>? progress=null,CancellationToken ct=default)
  {
   if(update.PortableUrl==null||update.PortableName==null||update.SumsUrl==null)throw new InvalidOperationException("This release has no portable Windows ZIP with a checksum.");
-  return DownloadVerifiedAsync(update.PortableUrl,update.PortableName,update.PortableBytes,update.SumsUrl,progress,ct);
+  return DownloadVerifiedAsync(update,update.PortableUrl,update.PortableName,update.PortableBytes,PortableSuffix,progress,ct);
  }
  // Tests point downloads and unpacking at their own folder.
  public static string? DownloadFolderOverride{get;set;}
  public static string DownloadFolder=>DownloadFolderOverride??System.IO.Path.Combine(System.IO.Path.GetTempPath(),"Faemyr-update");
- static async Task<string> DownloadVerifiedAsync(string url,string name,long bytes,string sumsUrl,IProgress<double>? progress,CancellationToken ct)
+ internal static string CreateWorkspace()
  {
-  if(name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars())>=0)throw new InvalidDataException("The download has an invalid file name.");
-  using var client=Client(TimeSpan.FromMinutes(10));
-  string sums=await client.GetStringAsync(sumsUrl,ct);
-  string expected=sums.Split('\n').Select(line=>line.Trim().Split(' ',2,StringSplitOptions.RemoveEmptyEntries)).Where(p=>p.Length==2&&p[1].Trim().TrimStart('*').Equals(name,StringComparison.OrdinalIgnoreCase)).Select(p=>p[0].ToLowerInvariant()).FirstOrDefault()??throw new InvalidDataException($"{name} is not listed in SHA256SUMS.txt.");
-  string folder=DownloadFolder;Directory.CreateDirectory(folder);
-  string target=System.IO.Path.Combine(folder,name),temp=target+".part";
-  using(var response=await client.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,ct))
+  string root=Path.GetFullPath(DownloadFolder);
+  UpdateFiles.CheckPath(root);
+  string folder=Path.Combine(root,"update-"+Guid.NewGuid().ToString("N"));
+  Directory.CreateDirectory(folder);
+  return folder;
+ }
+ internal static bool IsWorkspace(string folder)
+ {
+  string path=Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+  string name=Path.GetFileName(path);
+  return name.StartsWith("update-",StringComparison.Ordinal)&&Guid.TryParseExact(name[7..],"N",out _)&&
+   string.Equals(Path.GetDirectoryName(path),Path.TrimEndingDirectorySeparator(Path.GetFullPath(DownloadFolder)),StringComparison.OrdinalIgnoreCase);
+ }
+ internal static void DiscardWorkspace(string? folder)
+ {
+  if(folder!=null&&IsWorkspace(folder))UpdateFiles.TryDeleteTree(folder);
+ }
+ internal static string ReadChecksum(string manifest,string name)
+ {
+  var entries=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+  foreach(string line in manifest.TrimStart('\uFEFF').Split('\n'))
   {
-   response.EnsureSuccessStatusCode();long total=response.Content.Headers.ContentLength??bytes;
-   await using var input=await response.Content.ReadAsStreamAsync(ct);await using var output=File.Create(temp);
-   var buffer=new byte[81920];long done=0;int read;
-   while((read=await input.ReadAsync(buffer,ct))>0){await output.WriteAsync(buffer.AsMemory(0,read),ct);done+=read;if(total>0)progress?.Report((double)done/total);}
+   if(string.IsNullOrWhiteSpace(line))continue;
+   var parts=line.TrimEnd('\r').Split([' ','\t'],2,StringSplitOptions.RemoveEmptyEntries);
+   string file=parts.Length==2?parts[1].TrimStart(' ','\t'):"";
+   if(file.StartsWith('*'))file=file[1..];
+   if(parts.Length!=2||!UpdateFiles.ValidHash(parts[0])||!UpdateFiles.ValidName(file)||!entries.TryAdd(file,parts[0]))
+    throw new InvalidDataException("SHA256SUMS.txt contains a malformed or duplicate entry.");
   }
-  string actual;using(var file=File.OpenRead(temp))actual=Convert.ToHexString(await SHA256.HashDataAsync(file,ct)).ToLowerInvariant();
-  if(actual!=expected){File.Delete(temp);throw new InvalidDataException($"The downloaded {name} does not match its published checksum; it was deleted.");}
-  File.Move(temp,target,true);return target;
+  return entries.TryGetValue(name,out string? expected)?expected:throw new InvalidDataException($"{name} is not listed in SHA256SUMS.txt.");
+ }
+ static bool TrustedRedirect(Uri uri)=>uri.Scheme==Uri.UriSchemeHttps&&uri.IsDefaultPort&&uri.UserInfo.Length==0&&uri.Fragment.Length==0&&
+  uri.Host is "release-assets.githubusercontent.com" or "objects.githubusercontent.com" or "github-releases.githubusercontent.com";
+ static async Task<HttpResponseMessage> GetAsset(HttpClient client,string url,CancellationToken ct)
+ {
+  var uri=new Uri(url);
+  for(int i=0;i<5;i++)
+  {
+   using var idle=CancellationTokenSource.CreateLinkedTokenSource(ct);idle.CancelAfter(IdleTimeout);
+   var response=await client.GetAsync(uri,HttpCompletionOption.ResponseHeadersRead,idle.Token).ConfigureAwait(false);
+   if((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308))return response;
+   using(response)
+   {
+    var next=response.Headers.Location;
+    if(next==null||!next.IsAbsoluteUri||!TrustedRedirect(next))throw new InvalidDataException("The update download redirected outside GitHub's release service.");
+    uri=next;
+   }
+  }
+  throw new InvalidDataException("Too many redirects while downloading the update.");
+ }
+ static async Task<long> ReadAsset(HttpResponseMessage response,Stream output,long limit,long expected,IProgress<double>? progress,CancellationToken ct)
+ {
+  response.EnsureSuccessStatusCode();
+  long? header=response.Content.Headers.ContentLength;
+  if(header>limit||(expected>0&&header.HasValue&&header!=expected))throw new InvalidDataException("The update download size is invalid.");
+  await using var input=await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+  byte[] buffer=new byte[81920];long done=0,total=header??expected;
+  while(true)
+  {
+   using var idle=CancellationTokenSource.CreateLinkedTokenSource(ct);idle.CancelAfter(IdleTimeout);
+   int read=await input.ReadAsync(buffer,idle.Token).ConfigureAwait(false);
+   if(read==0)break;
+   done+=read;if(done>limit||(total>0&&done>total))throw new InvalidDataException("The update download exceeded its expected size.");
+   await output.WriteAsync(buffer.AsMemory(0,read),ct).ConfigureAwait(false);
+   if(total>0)progress?.Report((double)done/total);
+  }
+  if(total>0&&done!=total)throw new InvalidDataException("The update download ended early.");
+  return done;
+ }
+ static async Task<string> DownloadVerifiedAsync(UpdateInfo update,string url,string name,long bytes,string suffix,IProgress<double>? progress,CancellationToken ct)
+ {
+  if(update.Tag!="v"+update.Version.ToString(3)||name!=AssetName(update.Version,suffix)||!IsAssetUrl(url,update.Tag,name)||
+     !IsAssetUrl(update.SumsUrl!,update.Tag,SumsName)||bytes<0||bytes>MaxAssetBytes)throw new InvalidDataException("The update asset is not part of the expected Faemyr release.");
+  using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(DownloadTimeout);
+  CancellationToken token=timeout.Token;
+  using var client=Client(Timeout.InfiniteTimeSpan);
+  string? folder=null;
+  try
+  {
+   using var sums=await GetAsset(client,update.SumsUrl!,token).ConfigureAwait(false);
+   using var manifest=new MemoryStream();
+   await ReadAsset(sums,manifest,MaxManifestBytes,0,null,token).ConfigureAwait(false);
+   string expected=ReadChecksum(new UTF8Encoding(false,true).GetString(manifest.ToArray()),name);
+   folder=CreateWorkspace();
+   string target=Path.Combine(folder,name),temp=target+".part";
+   using(var response=await GetAsset(client,url,token).ConfigureAwait(false))
+   {
+    UpdateFiles.RequireSpace(folder,response.Content.Headers.ContentLength??bytes);
+    await using var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,81920,FileOptions.Asynchronous);
+    await ReadAsset(response,output,MaxAssetBytes,bytes,progress,token).ConfigureAwait(false);
+    output.Flush(true);
+   }
+   string actual;
+   await using(var file=File.OpenRead(temp))actual=Convert.ToHexString(await SHA256.HashDataAsync(file,token).ConfigureAwait(false));
+   if(!actual.Equals(expected,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException($"The downloaded {name} does not match its published checksum.");
+   token.ThrowIfCancellationRequested();
+   UpdateFiles.Move(temp,target);
+   return target;
+  }
+  catch(OperationCanceledException ex)when(!ct.IsCancellationRequested){throw new IOException("The update download timed out.",ex);}
+  finally
+  {
+   if(folder!=null&&!File.Exists(Path.Combine(folder,name)))UpdateFiles.TryDeleteTree(folder);
+  }
  }
 }

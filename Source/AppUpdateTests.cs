@@ -37,7 +37,7 @@ public static class AppUpdateTests
   byte[] MakeZip(Action<ZipArchive>? extra=null)
   {
    using var memory=new MemoryStream();
-   using(var zip=new ZipArchive(memory,ZipArchiveMode.Create,true))
+   using(var zip=new ZipArchive(memory,ZipArchiveMode.Update,true))
    {
     zip.CreateEntryFromFile(Path.Combine(AppContext.BaseDirectory,"Faemyr.dll"),"Faemyr/Faemyr.dll");
     using(var w=new StreamWriter(zip.CreateEntry("Faemyr/Faemyr.exe").Open()))w.Write("new exe");
@@ -45,6 +45,14 @@ public static class AppUpdateTests
     using(var w=new StreamWriter(zip.CreateEntry("Faemyr/runtimes/win-x64/native.dll").Open()))w.Write("new native");
     using(var w=new StreamWriter(zip.CreateEntry("Faemyr/new-library.dll").Open()))w.Write("new library");
     extra?.Invoke(zip);
+    var files=zip.Entries.Where(e=>e.FullName.StartsWith("Faemyr/")&&!e.FullName.EndsWith('/')).Select(entry=>
+    {
+     using var stream=entry.Open();
+     using var contents=new MemoryStream();stream.CopyTo(contents);
+     return new ManagedUpdateFile(entry.FullName[7..],contents.Length,Hash(contents.ToArray()));
+    }).ToArray();
+    using var manifest=zip.CreateEntry("Faemyr/"+UpdateFiles.ManifestName).Open();
+    JsonSerializer.Serialize(manifest,new UpdateFileManifest(1,current.ToString(3),files));
    }
    return memory.ToArray();
   }
@@ -99,21 +107,41 @@ public static class AppUpdateTests
    // A failure part-way puts every old file back.
    AppUpdater.FailCopy=path=>path.EndsWith("new-library.dll");bool failed=false;
    try{AppUpdater.Apply(unpacked,target);}catch(IOException){failed=true;}finally{AppUpdater.FailCopy=null;}
-   Check(failed&&Fingerprint(target)==before&&!Directory.Exists(Path.Combine(target,AppUpdater.PreviousFolder))&&!Directory.Exists(Path.Combine(target,"runtimes")),"A failed update restores the old files exactly and leaves nothing behind");
+   Check(failed&&Fingerprint(target)==before&&!Directory.Exists(Path.Combine(target,AppUpdater.TransactionFolder))&&!Directory.Exists(Path.Combine(target,"runtimes")),"A failed update restores the old files exactly and leaves nothing behind");
    AppUpdater.Apply(unpacked,target);
    string Read(params string[] parts)=>File.ReadAllText(Path.Combine([target,..parts]));
    Check(Read("Faemyr.exe")=="new exe"&&Read("tools","ffmpeg.exe")=="new ffmpeg"&&Read("new-library.dll")=="new library"&&File.ReadAllBytes(Path.Combine(target,"Faemyr.dll")).SequenceEqual(File.ReadAllBytes(Path.Combine(unpacked,"Faemyr.dll"))),"The new program files are in place");
    Check(Fingerprint(Path.Combine(target,"data"))==dataBefore,"The data folder is not touched");
    Check(Read("my notes.txt")=="keep me"&&Read("obsolete.dll")=="old only"&&Read("tools","my-encoder.exe")=="mine"&&Read("runtimes","win-x64","native.dll")=="new native","Files the new version does not ship stay where they are, also inside tools");
-   string aside=Path.Combine(target,AppUpdater.PreviousFolder);
-   Check(File.ReadAllText(Path.Combine(aside,"Faemyr.exe"))=="old exe"&&File.ReadAllText(Path.Combine(aside,"tools","ffmpeg.exe"))=="old ffmpeg"&&!File.Exists(Path.Combine(aside,"tools","my-encoder.exe"))&&!Directory.Exists(Path.Combine(aside,"data")),"Only the replaced files are kept aside until the next start",new{aside=Directory.EnumerateFiles(aside,"*",SearchOption.AllDirectories).Select(f=>Path.GetRelativePath(aside,f))});
+   string transactionFolder=Path.Combine(target,AppUpdater.TransactionFolder),aside=Path.Combine(transactionFolder,"backup");
+   Check(File.ReadAllText(Path.Combine(aside,"Faemyr.exe"))=="old exe"&&File.ReadAllText(Path.Combine(aside,"tools","ffmpeg.exe"))=="old ffmpeg"&&!File.Exists(Path.Combine(aside,"tools","my-encoder.exe"))&&!Directory.Exists(Path.Combine(aside,"data")),"Only the replaced old files are backed up until verified startup",new{aside=Directory.EnumerateFiles(aside,"*",SearchOption.AllDirectories).Select(f=>Path.GetRelativePath(aside,f))});
    bool self=false;try{AppUpdater.Apply(unpacked,unpacked);}catch(InvalidOperationException){self=true;}
    bool notFaemyr=false;string stranger=Path.Combine(work,"stranger");Write(Path.Combine(stranger,"readme.txt"),"x");try{AppUpdater.Apply(unpacked,stranger);}catch(InvalidDataException){notFaemyr=true;}
    Check(self&&notFaemyr&&Fingerprint(stranger).Contains("readme.txt"),"An update never replaces itself or a folder that is not Faemyr");
-   AppUpdater.CleanUp(target);
-   Check(!Directory.Exists(aside)&&!Directory.EnumerateDirectories(UpdateChecker.DownloadFolder,"portable-*").Any()&&Fingerprint(Path.Combine(target,"data"))==dataBefore&&Read("Faemyr.exe")=="new exe"&&Read("tools","my-encoder.exe")=="mine","After the next start the old files and the unpacked copy are removed");
+   var transaction=PortableUpdateTransaction.Open(target)!;
+   transaction.Clean();
+   bool retained=Directory.Exists(aside);
+   transaction.MarkStarted(current.ToString(3));transaction.Complete();
+   Check(retained&&!Directory.Exists(transactionFolder)&&Fingerprint(Path.Combine(target,"data"))==dataBefore&&Read("Faemyr.exe")=="new exe"&&Read("tools","my-encoder.exe")=="mine","Only verified startup removes the old and staged program files");
+   string catalog=Path.Combine(target,UpdateFiles.ManifestName);
+   var prior=UpdateFiles.ReadJson<UpdateFileManifest>(catalog);
+   Write(Path.Combine(target,"retired-owned.dll"),"original runtime");
+   Write(Path.Combine(target,"retired-modified.dll"),"replacement supplied by user");
+   UpdateFiles.WriteJson(catalog,prior with{Files=[..prior.Files,
+    new("retired-owned.dll",16,UpdateFiles.Hash(Path.Combine(target,"retired-owned.dll"))),
+    new("retired-modified.dll",16,Hash(Encoding.UTF8.GetBytes("original runtime")))]});
+   AppUpdater.Apply(unpacked,target);
+   var retirement=PortableUpdateTransaction.Open(target)!;
+   Check(!File.Exists(Path.Combine(target,"retired-owned.dll"))&&Read("retired-modified.dll")=="replacement supplied by user"&&
+    Read("obsolete.dll")=="old only","The catalog retires only unmodified files owned by the previous package");
+   retirement.Rollback();
+   Check(Read("retired-owned.dll")=="original runtime"&&Read("retired-modified.dll")=="replacement supplied by user",
+    "Rollback restores a retired dependency without modifying a user replacement");
    var helper=AppUpdater.PortableStart(unpacked,target,4242);
-   Check(helper.FileName==Path.Combine(unpacked,"Faemyr.exe")&&helper.ArgumentList.SequenceEqual([AppUpdater.ApplyArgument,target,"4242"])&&helper.Environment["FAEMYR_DATA_DIRECTORY"]==Paths.Data,"The unpacked Faemyr is told which copy to replace, which process to wait for and where the data is");
+   Check(helper.FileName==Path.Combine(unpacked,"Faemyr.exe")&&helper.ArgumentList.SequenceEqual([AppUpdater.ApplyArgument,target,"4242"])&&
+    new[]{"FAEMYR_DATA_DIRECTORY","LYRA_DATA_DIRECTORY","AHENK_DATA_DIRECTORY"}.All(key=>
+     (helper.Environment.TryGetValue(key,out var value)?value:null)==Environment.GetEnvironmentVariable(key)),
+    "The unpacked Faemyr is told which process to wait for and inherits all data variables");
    // 5. The badge: one question, then download, check and hand over.
    Application.Current.ShutdownMode=ShutdownMode.OnExplicitShutdown;Themes.Load();
    window=new MainWindow{Opacity=0,ShowInTaskbar=false,Width=1200,Height=800};window.Show();

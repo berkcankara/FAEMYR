@@ -89,12 +89,14 @@ The current distribution targets Windows 10 version 1809 or newer and Windows 11
 
 ## macOS
 
-A native macOS version (SwiftUI and Core Audio). It is published as its own release, tagged `macos-v…` (for example `macos-v1.0.0`), next to the Windows releases. Requirements: Apple silicon and macOS 14 or newer.
+A native macOS version (SwiftUI and Core Audio). It is published as its own release, tagged `macos-v…` (for example `macos-v1.0.2`), next to the Windows releases. Requirements: Apple silicon and macOS 14 or newer.
 
 1. Download `Faemyr-macOS-arm64-<version>.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/berkcankara/FAEMYR/releases).
 2. Check the download: in Terminal, in the download folder, run `shasum -a 256 -c SHA256SUMS.txt`. It should print `OK` for the ZIP; if it does not, delete the file and download it again.
 3. Unzip it and move **Faemyr.app** to Applications.
 4. Right-click it and choose **Open**, then confirm once. The app is not notarized, so macOS asks this the first time.
+
+From 1.0.2 on, Faemyr for macOS updates itself: click **Update available** at the top right (or the update button in Settings → Maintenance); it downloads the new release, checks it against `SHA256SUMS.txt`, replaces Faemyr.app and opens it again. Going from 1.0.1 or earlier to 1.0.2 is the last manual install.
 
 Data lives in `~/Library/Application Support/Faemyr`. Some Windows features are not on the Mac yet: DoP/native DSD, ASIO, Last.fm, and tag writing for formats other than FLAC. See [macOS/README.md](macOS/README.md) for building and the differences from Windows.
 

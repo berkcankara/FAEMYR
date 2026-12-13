@@ -44,7 +44,8 @@ public static class AppUpdateTests
             html_url = $"https://github.com/{UpdateChecker.Repository}/releases/tag/{t}",
             assets = new List<object>{
    new{name=$"Faemyr-{t.TrimStart('v')}-Windows-x64-Setup.exe",size=4,browser_download_url=Url(t,$"Faemyr-{t.TrimStart('v')}-Windows-x64-Setup.exe")},
-   new{name="SHA256SUMS.txt",size=100,browser_download_url=Url(t,"SHA256SUMS.txt")}}.Concat(zip ? new object[] { new { name = $"Faemyr-{t.TrimStart('v')}-Windows-x64-Portable.zip", size = 4, browser_download_url = Url(t, $"Faemyr-{t.TrimStart('v')}-Windows-x64-Portable.zip") } } : Array.Empty<object>())
+   new{name="SHA256SUMS.txt",size=100,browser_download_url=Url(t,"SHA256SUMS.txt")},
+   new{name=UpdateSignature.FileName,size=200,browser_download_url=Url(t,UpdateSignature.FileName)}}.Concat(zip ? new object[] { new { name = $"Faemyr-{t.TrimStart('v')}-Windows-x64-Portable.zip", size = 4, browser_download_url = Url(t, $"Faemyr-{t.TrimStart('v')}-Windows-x64-Portable.zip") } } : Array.Empty<object>())
         });
         // A portable ZIP shaped like the real one: Faemyr/ with the program, here with
         // this build's own Faemyr.dll so its version is real.
@@ -79,9 +80,14 @@ public static class AppUpdateTests
         string zipName = "";
         string releases = "";
         bool corrupt = false;
+        string Sums() => $"{Hash([1, 2, 3, 4])}  Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe\n{Hash(zipBytes)}  {zipName}\n";
+        // Signed with a throwaway key that only this run trusts.
+        using var releaseKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        UpdateSignature.TrustedKeysOverride = [Convert.ToBase64String(releaseKey.ExportSubjectPublicKeyInfo())];
         var network = new FakeNetwork(url =>
          url == UpdateChecker.ReleasesApi ? new(HttpStatusCode.OK) { Content = new StringContent(releases, Encoding.UTF8, "application/json") } :
-         url.EndsWith("SHA256SUMS.txt") ? new(HttpStatusCode.OK) { Content = new StringContent($"{Hash([1, 2, 3, 4])}  Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe\n{Hash(zipBytes)}  {zipName}\n") } :
+         url.EndsWith(UpdateSignature.FileName) ? new(HttpStatusCode.OK) { Content = new StringContent(UpdateSignature.Sign(tag, Encoding.UTF8.GetBytes(Sums()), releaseKey)) } :
+         url.EndsWith("SHA256SUMS.txt") ? new(HttpStatusCode.OK) { Content = new StringContent(Sums()) } :
          url.EndsWith("Portable.zip") ? new(HttpStatusCode.OK) { Content = new ByteArrayContent(corrupt ? [7, 7, 7] : zipBytes) } :
          url.EndsWith("Setup.exe") ? new(HttpStatusCode.OK) { Content = new ByteArrayContent([1, 2, 3, 4]) } : new(HttpStatusCode.NotFound));
         UpdateChecker.HandlerFactory = () => network;
@@ -105,11 +111,12 @@ public static class AppUpdateTests
             Check(AppUpdater.For(setupOnly, portableFolder) == AppUpdater.Method.Page, "A portable copy opens the download page when the release has no ZIP");
             Check(AppUpdater.For(found, Path.Combine(work, "missing-folder")) == AppUpdater.Method.Page, "A folder Faemyr cannot write to opens the download page");
             Check(AppUpdater.For(found with { SumsUrl = null }, setupFolder) == AppUpdater.Method.Page, "Without checksums nothing is downloaded");
+            Check(AppUpdater.For(found with { SignatureUrl = null }, setupFolder) == AppUpdater.Method.Page && AppUpdater.For(found with { SignatureUrl = null }, portableFolder) == AppUpdater.Method.Page, "Without a release signature nothing is installed in place");
             var setupStart = AppUpdater.SetupStart(Path.Combine(work, "Faemyr-Setup.exe"));
             Check(new[] { "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH" }.All(a => setupStart.Arguments.Split(' ').Contains(a)) && !setupStart.Arguments.Contains("VERYSILENT"), "The setup runs without its wizard, shows its progress and reopens Faemyr", new { setupStart.Arguments });
             // 3. Download, check and unpack the ZIP.
             releases = "[" + ReleaseJson(tag, true) + "]";
-            var same = new UpdateInfo(current, tag, "https://github.com/", Url(tag, "s.exe"), "s.exe", 4, Url(tag, "SHA256SUMS.txt")) { PortableUrl = Url(tag, $"Faemyr-{tag.TrimStart('v')}-Windows-x64-Portable.zip"), PortableName = $"Faemyr-{tag.TrimStart('v')}-Windows-x64-Portable.zip" };
+            var same = new UpdateInfo(current, tag, "https://github.com/", Url(tag, "s.exe"), "s.exe", 4, Url(tag, "SHA256SUMS.txt")) { PortableUrl = Url(tag, $"Faemyr-{tag.TrimStart('v')}-Windows-x64-Portable.zip"), PortableName = $"Faemyr-{tag.TrimStart('v')}-Windows-x64-Portable.zip", SignatureUrl = Url(tag, UpdateSignature.FileName) };
             zipName = same.PortableName!;
             string zip = await UpdateChecker.DownloadPortableAsync(same);
             Check(File.Exists(zip) && Hash(File.ReadAllBytes(zip)) == Hash(zipBytes), "A portable ZIP matching SHA256SUMS.txt is downloaded");
@@ -246,6 +253,7 @@ public static class AppUpdateTests
             window?.Close();
             UpdateChecker.HandlerFactory = null;
             UpdateChecker.DownloadFolderOverride = null;
+            UpdateSignature.TrustedKeysOverride = null;
             MainWindow.ConfirmUpdate = null;
             MainWindow.LaunchUpdate = null;
             AppUpdater.FailCopy = null;

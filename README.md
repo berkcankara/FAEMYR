@@ -80,7 +80,7 @@ The screenshots are examples of the interface; music, album artwork, lyrics and 
 5. Complete installation and open Faemyr.
 6. Select **Settings → Music library → Add folder** to add your music.
 
-From 1.0.2 on, Faemyr installs later versions itself from **Update available** at the top right, and checks each download against `SHA256SUMS.txt` before installing it.
+From 1.0.2 on, Faemyr installs later versions itself from **Update available** at the top right, and checks each download against `SHA256SUMS.txt` before installing it. From 1.0.3 on, it also requires that list to carry a valid Faemyr release signature (`SHA256SUMS.txt.sig`).
 
 The default location is `AppData\Local\Programs\Faemyr`. Administrator privileges and a separate .NET installation are not required. If you choose a different location, make sure your account can write to it.
 
@@ -101,7 +101,7 @@ The current distribution targets Windows 10 version 1809 or newer and Windows 11
 
 See [Windows updater verification](Tests/README-UpdateIntegration.md) for the integration tests and the steps for upgrading from 1.0.2.
 
-Install the .NET 8 SDK and PowerShell on Windows, then run:
+Install the .NET 10 SDK and PowerShell on Windows, then run:
 
 ```powershell
 ./Source/build.ps1
@@ -122,6 +122,10 @@ To sign the packages, pass the SHA-1 thumbprint of a code-signing certificate fr
 ```powershell
 ./Installer/build-installer.ps1 -CompilerPath '...\ISCC.exe' -SignCertificateThumbprint '<thumbprint>'
 ```
+
+Release packages also need the update signing key. Faemyr only installs an update whose `SHA256SUMS.txt` is signed by this key. The script signs the list with `Installer/UpdateSigning` and writes `SHA256SUMS.txt.sig` beside it. By default the key is read from `%USERPROFILE%\.faemyr-release\update-signing-key.pem`; pass `-UpdateSigningKey <path>` to use another location. The key never belongs in the repository. Keep an offline backup: if it is lost, installed copies can no longer update themselves, and users have to download the next version by hand. Upload `SHA256SUMS.txt.sig` with the other release assets.
+
+A release is packaged only from committed source. Commit first: the packaging script stops if `Source`, `Installer`, `Icon` or the licence files have uncommitted changes. It exports that commit with `git archive` and publishes the application and the update signer from that export into a new folder under the output directory. Build settings from parent folders (`Directory.Build.*`, `Directory.Packages.props`, `global.json`) never reach them. The script adds the audio tools from `App/tools` (or `-ToolsDirectory`). It never packages an application folder that was built before. `-AppDirectory` is only for test builds. Before it keeps `SHA256SUMS.txt.sig`, the packaged `Faemyr.exe` checks the signature with its own trusted keys (`--verify-update-signature`, through `Installer/Confirm-UpdateSignature.ps1`, with a 60-second limit). If it refuses the release or does not answer in time, the script deletes the signature and stops.
 
 The external command-line tools used during playback belong in `App/tools`: `ffmpeg.exe`, `ffprobe.exe` and `wvunpack.exe`. Those binaries are not committed to the source repository. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for versions, licenses and source references.
 

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Release-machine tool: creates the update signing key and signs SHA256SUMS.txt.
+       It shares UpdateSignature.cs with the app, so both sides use the same format. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Faemyr.UpdateSigning</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Source\UpdateSignature.cs" Link="UpdateSignature.cs" />
+  </ItemGroup>
+</Project>

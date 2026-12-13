@@ -12,6 +12,8 @@ public sealed record UpdateInfo(Version Version, string Tag, string PageUrl, str
     public string? PortableUrl { get; init; }
     public string? PortableName { get; init; }
     public long PortableBytes { get; init; }
+    // SHA256SUMS.txt.sig: without it nothing is installed in place.
+    public string? SignatureUrl { get; init; }
 }
 public sealed class UpdatePreferences
 {
@@ -26,7 +28,8 @@ public sealed class UpdatePreferences
 // Asks GitHub for the newest Windows release, at most once a day and only when the
 // user allows it. Only the release list is requested; nothing about the user,
 // the library or the computer is sent. A setup is downloaded only on request
-// and run only after its SHA-256 matches the release's SHA256SUMS.txt.
+// and run only after the release's SHA256SUMS.txt carries a valid signature
+// (UpdateSignature) and the setup's SHA-256 matches that list.
 public static class UpdateChecker
 {
     public const string Repository = "berkcankara/FAEMYR";
@@ -63,20 +66,33 @@ public static class UpdateChecker
     // Null when there is nothing newer for Windows; throws on network or format problems.
     public static async Task<UpdateInfo?> CheckAsync(CancellationToken ct = default)
     {
-        using var client = Client(TimeSpan.FromSeconds(15));
-        using var response = await client.GetAsync(ReleasesApi, ct);
-        response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var json = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-        if (json.RootElement.ValueKind != JsonValueKind.Array)
-            throw new InvalidDataException("The release list is not a list.");
-        UpdateInfo? best = null;
-        var current = Current;
-        foreach (var release in json.RootElement.EnumerateArray())
-            if (Windows(release) is { } info && IsNewer(info.Version, current) && (best == null || info.Version > best.Version))
-                best = info;
-        return best;
+        // Both limits cover the body as it arrives. HttpClient.Timeout stops at the
+        // headers and GetAsync would otherwise buffer the whole body first.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(CheckTimeout);
+        using var client = Client(System.Threading.Timeout.InfiniteTimeSpan);
+        try
+        {
+            using var response = await client.GetAsync(ReleasesApi, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            response.EnsureSuccessStatusCode();
+            using var json = JsonDocument.Parse(await HttpLimits.ReadBytesAsync(response.Content, MaxReleaseListBytes, "The release list is too large.", deadline.Token));
+            if (json.RootElement.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("The release list is not a list.");
+            UpdateInfo? best = null;
+            var current = Current;
+            foreach (var release in json.RootElement.EnumerateArray())
+                if (Windows(release) is { } info && IsNewer(info.Version, current) && (best == null || info.Version > best.Version))
+                    best = info;
+            return best;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new HttpRequestException("GitHub did not send the release list in time.");
+        }
     }
+    internal const int MaxReleaseListBytes = 8 * 1024 * 1024;
+    // Tests shorten it.
+    internal static TimeSpan CheckTimeout { get; set; } = TimeSpan.FromSeconds(15);
     // A published, final release with a Windows setup from the project's own
     // downloads; anything else (drafts, pre-releases, macOS-only releases,
     // unrecognised tags, foreign hosts) is not a Windows update.
@@ -90,7 +106,7 @@ public static class UpdateChecker
         if (Parse(tag) is not { } version || tag != "v" + version.ToString(3))
             return null;
         string page = $"https://github.com/{Repository}/releases/tag/{tag}";
-        string? setupUrl = null, setupName = null, sumsUrl = null, zipUrl = null, zipName = null;
+        string? setupUrl = null, setupName = null, sumsUrl = null, signatureUrl = null, zipUrl = null, zipName = null;
         long setupBytes = 0, zipBytes = 0;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (release.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
@@ -101,7 +117,7 @@ public static class UpdateChecker
                     continue;
                 string name = n.GetString() ?? "", link = l.GetString() ?? "";
                 string setup = AssetName(version, SetupSuffix), zip = AssetName(version, PortableSuffix);
-                if (name != setup && name != zip && name != SumsName)
+                if (name != setup && name != zip && name != SumsName && name != UpdateSignature.FileName)
                     continue;
                 if (!seen.Add(name) || !IsAssetUrl(link, tag, name))
                     return null;
@@ -112,15 +128,18 @@ public static class UpdateChecker
                 { setupUrl = link; setupName = name; setupBytes = size; }
                 else if (name == zip)
                 { zipUrl = link; zipName = name; zipBytes = size; }
-                else
+                else if (name == SumsName)
                     sumsUrl = link;
+                else
+                    signatureUrl = link;
             }
-        return setupUrl == null ? null : new(version, tag, page, setupUrl, setupName, setupBytes, sumsUrl) { PortableUrl = zipUrl, PortableName = zipName, PortableBytes = zipBytes };
+        return setupUrl == null ? null : new(version, tag, page, setupUrl, setupName, setupBytes, sumsUrl) { PortableUrl = zipUrl, PortableName = zipName, PortableBytes = zipBytes, SignatureUrl = signatureUrl };
     }
     public const string PortableSuffix = "-Windows-x64-Portable.zip";
     const string SumsName = "SHA256SUMS.txt";
     const long MaxAssetBytes = 2L * 1024 * 1024 * 1024;
     const int MaxManifestBytes = 64 * 1024;
+    const int MaxSignatureBytes = 1024;
     internal static TimeSpan DownloadTimeout { get; set; } = TimeSpan.FromMinutes(10);
     internal static TimeSpan IdleTimeout { get; set; } = TimeSpan.FromSeconds(30);
     static string AssetName(Version version, string suffix) => $"Faemyr-{version.ToString(3)}{suffix}";
@@ -234,6 +253,8 @@ public static class UpdateChecker
         if (update.Tag != "v" + update.Version.ToString(3) || name != AssetName(update.Version, suffix) || !IsAssetUrl(url, update.Tag, name) ||
            !IsAssetUrl(update.SumsUrl!, update.Tag, SumsName) || bytes < 0 || bytes > MaxAssetBytes)
             throw new InvalidDataException("The update asset is not part of the expected Faemyr release.");
+        if (update.SignatureUrl == null || !IsAssetUrl(update.SignatureUrl, update.Tag, UpdateSignature.FileName))
+            throw new InvalidDataException("This release has no update signature.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(DownloadTimeout);
         CancellationToken token = timeout.Token;
@@ -244,6 +265,13 @@ public static class UpdateChecker
             using var sums = await GetAsset(client, update.SumsUrl!, token).ConfigureAwait(false);
             using var manifest = new MemoryStream();
             await ReadAsset(sums, manifest, MaxManifestBytes, 0, null, token).ConfigureAwait(false);
+            // The checksum list is trusted only once its signature checks out.
+            using (var signed = await GetAsset(client, update.SignatureUrl, token).ConfigureAwait(false))
+            {
+                using var signature = new MemoryStream();
+                await ReadAsset(signed, signature, MaxSignatureBytes, 0, null, token).ConfigureAwait(false);
+                UpdateSignature.Verify(update.Tag, manifest.ToArray(), signature.ToArray());
+            }
             string expected = ReadChecksum(new UTF8Encoding(false, true).GetString(manifest.ToArray()), name);
             folder = CreateWorkspace();
             string target = Path.Combine(folder, name), temp = target + ".part";

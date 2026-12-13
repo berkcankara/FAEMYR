@@ -42,7 +42,8 @@ public static class AppUpdater
 
     public static Method For(UpdateInfo update, string folder)
     {
-        if (update.SumsUrl == null)
+        // An unsigned release is offered only as its download page.
+        if (update.SumsUrl == null || update.SignatureUrl == null)
             return Method.Page;
         if (UpdateChecker.IsSetupInstall(folder))
             return update.SetupUrl != null ? Method.Setup : Method.Page;

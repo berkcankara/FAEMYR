@@ -7,6 +7,9 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // Release packaging: would this build's updater accept the signed list?
+        if (e.Args is [UpdateSignature.VerifyArgument, var sumsPath, var signaturePath, var tag])
+        { Shutdown(UpdateSignature.VerifyFiles(sumsPath, signaturePath, tag)); return; }
         // Old portable and installer shortcuts still work, but the actual Windows
         // process/session always belongs to the renamed executable.
         if (AppBrand.ForwardLegacyLaunch(e.Args))

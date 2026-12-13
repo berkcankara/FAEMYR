@@ -287,7 +287,7 @@ public static class LibraryToolsTests
             Check(Field<string>(window, "view") == "browse" && Field<Grid>(window, "BrowseScroll").IsVisible && !tracksGrid.IsVisible && Entries().Select(e => e.Name).SequenceEqual(["Jazz", "Rock"]) && ReferenceEquals(Field<Button>(window, "NavBrowse").Background, Application.Current.Resources["Accent"]), "Browse opens on genres and highlights its sidebar button");
             Call(window, "BrowseEntry_Click", new Button { Tag = Entries()[0] }, new RoutedEventArgs());
             window.UpdateLayout();
-            Check(tracksGrid.IsVisible && Rows().Count == 2 && Field<TextBlock>(window, "PageTitle").Text == "Jazz" && Field<WrapPanel>(window, "BrowseTools").IsVisible, "Choosing a genre lists its tracks with play and queue buttons");
+            Check(tracksGrid.IsVisible && Rows().Count == 2 && Field<TextBlock>(window, "PageTitle").Text == "Jazz" && Field<FrameworkElement>(window, "BrowseTools").IsVisible, "Choosing a genre lists its tracks with play and queue buttons");
             Call(window, "NavigateBack");
             window.UpdateLayout();
             Check(Field<string>(window, "browseValue") == "" && Entries().Count == 2, "Back returns to the genre list");

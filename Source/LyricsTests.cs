@@ -52,7 +52,8 @@ public static class LyricsTests
         var sidecarTrack = new Track { Path = track.Path, Artist = "Ada", Title = "Local", Seconds = 60 };
         await File.WriteAllTextAsync(Path.ChangeExtension(track.Path, ".lrc"), "[00:00] Yerel test satırı");
         check((await service.LocalAsync(sidecarTrack, default)) is { Source: "Yerel LRC" }, "Same-name local LRC is supported without altering the music file");
-        check(original.SequenceEqual(await File.ReadAllBytesAsync(track.Path)), "Lyrics extraction, lookup and caching preserve the original music bytes");
+        byte[] afterLyrics = await File.ReadAllBytesAsync(track.Path);
+        check(original.SequenceEqual(afterLyrics), "Lyrics extraction, lookup and caching preserve the original music bytes");
         var plainTrack = new Track { Path = Path.Combine(root, "plain-only.flac"), Title = "Plain", Artist = "Ada", Seconds = 60, Fields = [new("Vorbis / LYRICS", "Düz dosya sözü")] };
         check((await service.LocalAsync(plainTrack, default)) is { Source: "Dosyadan", Synced: "" }, "Untimed file lyrics load when nothing better was found online");
         await service.SaveAsync(plainTrack, new LyricsDocument { Source = "lyrics.ovh", Plain = "Düz çevrim içi söz" });

@@ -33,7 +33,12 @@ WizardStyle=modern
 SetupIconFile=..\Source\Assets\Faemyr.ico
 UninstallDisplayIcon={app}\Faemyr-brand-v2.ico
 OutputDir={#ReleaseDir}
+#ifdef TestBuild
+; Not a release asset: no updater looks for this name.
+OutputBaseFilename=Faemyr-{#AppVersion}-Windows-x64-Setup-TEST
+#else
 OutputBaseFilename=Faemyr-{#AppVersion}-Windows-x64-Setup
+#endif
 Compression=lzma2/fast
 SolidCompression=yes
 CloseApplications=yes

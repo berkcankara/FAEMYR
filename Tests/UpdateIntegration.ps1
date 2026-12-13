@@ -29,7 +29,9 @@ $candidate = Join-Path $root 'host'
 Copy-Item -LiteralPath (Join-Path $CandidatePackage 'payload-1.0.3') -Destination $candidate -Recurse
 $candidateExe = Join-Path $candidate $exe
 $archive = Join-Path $root 'Faemyr-1.0.3-Windows-x64-Portable.zip'
-Copy-Item -LiteralPath (Join-Path $CandidatePackage (Split-Path $archive -Leaf)) -Destination $archive
+# Test packages carry a -TEST suffix; the suite stores them under release names
+# the way the updater would after downloading.
+Copy-Item -LiteralPath (Join-Path $CandidatePackage 'Faemyr-1.0.3-Windows-x64-Portable-TEST.zip') -Destination $archive
 $base = Join-Path $root 'baseline'
 [IO.Compression.ZipFile]::ExtractToDirectory($BaselinePortable, $base)
 $oldSource = Join-Path $base 'Faemyr'
@@ -326,7 +328,7 @@ try {
   $data = Seed-Data $case @{} $case.Data
   $workspace = (New-Item -ItemType Directory -Path (Join-Path $root ("downloads/update-" + [guid]::NewGuid().ToString('N'))) -Force).FullName
   $setup = Join-Path $workspace 'Faemyr-1.0.3-Windows-x64-Setup.exe'
-  Copy-Item -LiteralPath (Join-Path $CandidatePackage (Split-Path $setup -Leaf)) -Destination $setup
+  Copy-Item -LiteralPath (Join-Path $CandidatePackage 'Faemyr-1.0.3-Windows-x64-Setup-TEST.exe') -Destination $setup
   $arguments = @('--apply-setup-update',$case.Target,$none,$setup,'1.0.3')
   $abort = Start-Fixture $case $candidateExe ($arguments + '--no-relaunch') @{ FAEMYR_UPDATE_TEST_CANCEL_SETUP = '1' }
   Assert-That ((Exit-Code $abort) -ne 0) 'An aborted installer was treated as successful.'

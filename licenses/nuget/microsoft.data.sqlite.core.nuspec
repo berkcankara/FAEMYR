@@ -1,8 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata minClientVersion="3.6">
     <id>Microsoft.Data.Sqlite.Core</id>
-    <version>8.0.11</version>
+    <version>10.0.16</version>
     <authors>Microsoft</authors>
     <requireLicenseAcceptance>true</requireLicenseAcceptance>
     <license type="expression">MIT</license>
@@ -24,16 +24,13 @@ Microsoft.Data.Sqlite.SqliteTransaction</description>
     <copyright>© Microsoft Corporation. All rights reserved.</copyright>
     <tags>SQLite Data ADO.NET</tags>
     <serviceable>true</serviceable>
-    <repository type="git" url="https://github.com/dotnet/efcore" commit="5d020e763f00511c102f94fdf5bf525512d7daaf" />
+    <repository type="git" url="https://github.com/dotnet/dotnet" commit="70751fcf866e05a69b085a8d9e233b5da81aef80" />
     <dependencies>
-      <group targetFramework="net6.0">
-        <dependency id="SQLitePCLRaw.core" version="2.1.6" exclude="Build,Analyzers" />
-      </group>
       <group targetFramework="net8.0">
-        <dependency id="SQLitePCLRaw.core" version="2.1.6" exclude="Build,Analyzers" />
+        <dependency id="SQLitePCLRaw.core" version="2.1.14" exclude="Build,Analyzers" />
       </group>
       <group targetFramework=".NETStandard2.0">
-        <dependency id="SQLitePCLRaw.core" version="2.1.6" exclude="Build,Analyzers" />
+        <dependency id="SQLitePCLRaw.core" version="2.1.14" exclude="Build,Analyzers" />
       </group>
     </dependencies>
   </metadata>

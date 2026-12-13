@@ -90,7 +90,9 @@ static class ScrobbleHttp
     public static HttpClient Create(HttpMessageHandler? handler)
     {
         var client = handler == null ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, AutomaticDecompression = DecompressionMethods.All }) : new HttpClient(handler, false);
+        // Responses are buffered whole; HttpClient stops reading past this limit.
         client.Timeout = TimeSpan.FromSeconds(20);
+        client.MaxResponseContentBufferSize = 1024 * 1024;
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"Faemyr/{AppBrand.Version}");
         return client;
     }

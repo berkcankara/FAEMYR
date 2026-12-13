@@ -92,7 +92,8 @@ public static class UpgradeUiTests
             byte[] before = await File.ReadAllBytesAsync(regular.Path);
             Call(window, "RelocateLibraryFile", regular.Path, replacement);
             Check(favorites.IsTrackFavorite(replacement) && favorites.Rating(replacement) == 4 && manual.Tracks.SequenceEqual(new[] { replacement }) && history.Get(liveRegular).PlayCount == previousCount, "Relinking preserves favorites, ratings, manual playlists and listening history");
-            Check(before.SequenceEqual(await File.ReadAllBytesAsync(regular.Path)), "Relinking never rewrites or removes music data");
+            byte[] afterRelink = await File.ReadAllBytesAsync(regular.Path);
+            Check(before.SequenceEqual(afterRelink), "Relinking never rewrites or removes music data");
             var liveCue = Field<List<Track>>(window, "library").Where(t => t.IsCue).OrderBy(t => t.Number).ToArray();
             queue.Clear();
             queue.AddRange(liveCue);

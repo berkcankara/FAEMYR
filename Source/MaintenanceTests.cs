@@ -30,6 +30,7 @@ public static class MaintenanceTests
         assets = new object[]{
   new{name=$"Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe",size=4,browser_download_url=$"https://github.com/{UpdateChecker.Repository}/releases/download/{tag}/Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe"},
   new{name="SHA256SUMS.txt",size=100,browser_download_url=$"https://github.com/{UpdateChecker.Repository}/releases/download/{tag}/SHA256SUMS.txt"},
+  new{name=UpdateSignature.FileName,size=200,browser_download_url=$"https://github.com/{UpdateChecker.Repository}/releases/download/{tag}/{UpdateSignature.FileName}"},
   new{name="evil-Windows-x64-Setup.exe",size=4,browser_download_url="https://example.com/evil-Windows-x64-Setup.exe"}}
     });
     // A macOS release in the same repository: no Windows setup.
@@ -54,6 +55,30 @@ public static class MaintenanceTests
   new{name=$"Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe",size=4,browser_download_url=$"https://github.com.example.com/berkcankara/FAEMYR/Faemyr-{tag.TrimStart('v')}-Windows-x64-Setup.exe"}}
     });
     static string List(params string[] releases) => "[" + string.Join(",", releases) + "]";
+    // A response body of unknown length: zeros without end, or a few bytes and then nothing.
+    sealed class EndlessStream(bool stall) : Stream
+    {
+        public long Served;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => Served; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (stall && Served > 0)
+                await Task.Delay(Timeout.Infinite, ct);
+            int count = stall ? 1 : buffer.Length;
+            buffer.Span[..count].Fill((byte)'[');
+            Served += count;
+            return count;
+        }
+    }
     public static async Task Run(string directory)
     {
         Directory.CreateDirectory(directory);
@@ -145,7 +170,12 @@ public static class MaintenanceTests
         string sums = $"{hash}  Faemyr-{newer.TrimStart('v')}-Windows-x64-Setup.exe\n{new string('0', 64)}  other.zip\n";
         string latest = Release(newer);
         bool corrupt = false;
-        var network = new FakeNetwork(url => url == UpdateChecker.ReleasesApi ? Json(latest.StartsWith("{\"tag_name\"") ? List(latest) : latest) : url.EndsWith("SHA256SUMS.txt") ? new(HttpStatusCode.OK) { Content = new StringContent(sums) } : url.EndsWith("Setup.exe") ? new(HttpStatusCode.OK) { Content = new ByteArrayContent(corrupt ? [9, 9, 9, 9] : setupBytes) } : new(HttpStatusCode.NotFound));
+        // Releases are signed with a throwaway key that only this run trusts.
+        using var releaseKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        UpdateSignature.TrustedKeysOverride = [Convert.ToBase64String(releaseKey.ExportSubjectPublicKeyInfo())];
+        string? signatureOverride = null;
+        string Signature() => signatureOverride ?? UpdateSignature.Sign(newer, Encoding.UTF8.GetBytes(sums), releaseKey);
+        var network = new FakeNetwork(url => url == UpdateChecker.ReleasesApi ? Json(latest.StartsWith("{\"tag_name\"") ? List(latest) : latest) : url.EndsWith(UpdateSignature.FileName) ? new(HttpStatusCode.OK) { Content = new StringContent(Signature()) } : url.EndsWith("SHA256SUMS.txt") ? new(HttpStatusCode.OK) { Content = new StringContent(sums) } : url.EndsWith("Setup.exe") ? new(HttpStatusCode.OK) { Content = new ByteArrayContent(corrupt ? [9, 9, 9, 9] : setupBytes) } : new(HttpStatusCode.NotFound));
         UpdateChecker.HandlerFactory = () => network;
         var found = await UpdateChecker.CheckAsync();
         Check(found != null && found.Version > current && found.SetupUrl!.Contains("github.com/") && !found.SetupUrl.Contains("example.com"), "A newer release is found with its own GitHub setup", new { found?.Tag, found?.SetupUrl });
@@ -216,6 +246,56 @@ public static class MaintenanceTests
         { await UpdateChecker.DownloadAsync(info); }
         catch (InvalidDataException) { rejected = true; }
         Check(rejected && !File.Exists(setup) && !File.Exists(setup + ".part"), "A setup that does not match its checksum is rejected and deleted");
+        corrupt = false;
+        // The checksum list counts only with a valid signature from a trusted key, for this release.
+        using var strangerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string forged = $"{Convert.ToHexString(SHA256.HashData([9, 9, 9, 9])).ToLowerInvariant()}  {info.SetupName}\n";
+        foreach (var (label, serve, list) in new (string, Func<string>, string)[]{
+   ("a checksum list changed after signing",()=>UpdateSignature.Sign(newer,Encoding.UTF8.GetBytes(goodSums),releaseKey),forged),
+   ("a signature made for another release",()=>UpdateSignature.Sign(newest,Encoding.UTF8.GetBytes(goodSums),releaseKey),goodSums),
+   ("another release's signature relabelled for this one",()=>UpdateSignature.Sign(newest,Encoding.UTF8.GetBytes(goodSums),releaseKey).Replace("tag "+newest,"tag "+newer),goodSums),
+   ("a signature by an unknown key",()=>UpdateSignature.Sign(newer,Encoding.UTF8.GetBytes(goodSums),strangerKey),goodSums),
+   ("a malformed signature file",()=>"faemyr-update-signature-v1\nkey 0\ntag "+newer+"\nsig !!\n",goodSums)})
+        {
+            sums = list;
+            signatureOverride = serve();
+            corrupt = list == forged;
+            bool refused = false;
+            string? downloaded = null;
+            try
+            { downloaded = await UpdateChecker.DownloadAsync(info); }
+            catch (InvalidDataException) { refused = true; }
+            Check(refused && downloaded == null, "An update with " + label + " is refused before anything is kept");
+        }
+        sums = goodSums;
+        signatureOverride = null;
+        corrupt = false;
+        bool unsigned = false;
+        try
+        { await UpdateChecker.DownloadAsync(info with { SignatureUrl = null }); }
+        catch (InvalidDataException) { unsigned = true; }
+        Check(unsigned && AppUpdater.For(info with { SignatureUrl = null }, Path.Combine(directory, "setup-copy")) == AppUpdater.Method.Page, "A release without a signature is only offered as its download page");
+        Check(File.Exists(await UpdateChecker.DownloadAsync(info)), "The signed release still downloads after the refusals");
+        // The shipped key list: valid P-256 keys, and nothing else is trusted.
+        var published = (string[])typeof(UpdateSignature).GetField("Published", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        bool keysValid = published.Length > 0 && published.All(k => { using var key = ECDsa.Create(); key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(k), out _); return key.KeySize == 256; });
+        UpdateSignature.TrustedKeysOverride = null;
+        bool foreignRefused = false;
+        try
+        { UpdateSignature.Verify(newer, Encoding.UTF8.GetBytes(goodSums), Encoding.ASCII.GetBytes(UpdateSignature.Sign(newer, Encoding.UTF8.GetBytes(goodSums), releaseKey))); }
+        catch (InvalidDataException) { foreignRefused = true; }
+        Check(keysValid && foreignRefused, "The shipped release keys are P-256 and a test key is not trusted by a real build", new { keys = published.Select(k => UpdateSignature.KeyId(Convert.FromBase64String(k))) });
+        // The packager's question to the packaged build answers with this build's keys.
+        string sumsFile = Path.Combine(directory, "verify-SHA256SUMS.txt"), signatureFile = sumsFile + ".sig";
+        File.WriteAllText(sumsFile, goodSums);
+        File.WriteAllText(signatureFile, UpdateSignature.Sign(newer, Encoding.UTF8.GetBytes(goodSums), releaseKey));
+        int untrustedAnswer = UpdateSignature.VerifyFiles(sumsFile, signatureFile, newer);
+        UpdateSignature.TrustedKeysOverride = [Convert.ToBase64String(releaseKey.ExportSubjectPublicKeyInfo())];
+        int trustedAnswer = UpdateSignature.VerifyFiles(sumsFile, signatureFile, newer);
+        int otherTagAnswer = UpdateSignature.VerifyFiles(sumsFile, signatureFile, newest);
+        int missingAnswer = UpdateSignature.VerifyFiles(sumsFile + ".missing", signatureFile, newer);
+        UpdateSignature.TrustedKeysOverride = null;
+        Check(untrustedAnswer == 1 && trustedAnswer == 0 && otherTagAnswer == 1 && missingAnswer == 1, "Asked by the packager, a build accepts only a signature its own keys verify for that release", new { untrustedAnswer, trustedAnswer, otherTagAnswer, missingAnswer });
         var failing = new FakeNetwork(_ => throw new HttpRequestException("offline"));
         UpdateChecker.HandlerFactory = () => failing;
         bool offline = false;
@@ -223,6 +303,25 @@ public static class MaintenanceTests
         { await UpdateChecker.CheckAsync(); }
         catch (HttpRequestException) { offline = true; }
         Check(offline, "Being offline surfaces as an error to show, never a crash");
+        // A release list with no declared length is cut off at the limit while it
+        // arrives, and a body that stops arriving runs into the check's deadline.
+        var endless = new EndlessStream(stall: false);
+        UpdateChecker.HandlerFactory = () => new FakeNetwork(_ => new(HttpStatusCode.OK) { Content = new StreamContent(endless) });
+        bool tooLarge = false;
+        try
+        { await UpdateChecker.CheckAsync(); }
+        catch (InvalidDataException) { tooLarge = true; }
+        Check(tooLarge && endless.Served <= UpdateChecker.MaxReleaseListBytes + 64 * 1024, "An endless release list without a length is stopped at the limit while it downloads", new { endless.Served });
+        var stalled = new EndlessStream(stall: true);
+        UpdateChecker.HandlerFactory = () => new FakeNetwork(_ => new(HttpStatusCode.OK) { Content = new StreamContent(stalled) });
+        UpdateChecker.CheckTimeout = TimeSpan.FromSeconds(1);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool timedOut = false;
+        try
+        { await UpdateChecker.CheckAsync(); }
+        catch (HttpRequestException) { timedOut = true; }
+        finally { UpdateChecker.CheckTimeout = TimeSpan.FromSeconds(15); }
+        Check(timedOut && clock.Elapsed < TimeSpan.FromSeconds(10), "A release list that stops arriving ends with an error at the deadline", new { seconds = clock.Elapsed.TotalSeconds });
         // 5. Window: the badge and the settings section.
         Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         Themes.Load();
@@ -268,7 +367,7 @@ public static class MaintenanceTests
             dialog?.Close();
             Check(!Field<AudioEngine>(window, "audio").DeviceStarted, "Maintenance tests never open audio output");
         }
-        finally { window?.Close(); UpdateChecker.HandlerFactory = null; }
+        finally { window?.Close(); UpdateChecker.HandlerFactory = null; UpdateSignature.TrustedKeysOverride = null; }
         await File.WriteAllTextAsync(Path.Combine(directory, "maintenance-results.json"), JsonSerializer.Serialize(new { version = AppBrand.Version, passed = allPassed, results }, new JsonSerializerOptions { WriteIndented = true }));
         if (!allPassed)
             throw new Exception("Maintenance tests failed; see maintenance-results.json");

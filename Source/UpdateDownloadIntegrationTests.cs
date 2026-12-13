@@ -15,7 +15,10 @@ internal static class UpdateDownloadIntegrationTests
  const string BaseUrl="https://github.com/"+UpdateChecker.Repository+"/releases/download/"+Tag+"/";
  static readonly byte[] Payload=Encoding.ASCII.GetBytes("Faemyr download integration fixture");
  static readonly byte[] Manifest=Encoding.ASCII.GetBytes(Convert.ToHexString(SHA256.HashData(Payload))+"  "+Name+"\n");
- static readonly UpdateInfo Update=new(new Version(1,0,3),Tag,"",BaseUrl+Name,Name,Payload.Length,BaseUrl+"SHA256SUMS.txt");
+ static readonly UpdateInfo Update=new(new Version(1,0,3),Tag,"",BaseUrl+Name,Name,Payload.Length,BaseUrl+"SHA256SUMS.txt"){SignatureUrl=BaseUrl+UpdateSignature.FileName};
+ // A throwaway key that only this fixture run trusts.
+ static readonly ECDsa ReleaseKey=ECDsa.Create(ECCurve.NamedCurves.nistP256);
+ static readonly byte[] Signature=Encoding.ASCII.GetBytes(UpdateSignature.Sign(Tag,Manifest,ReleaseKey));
 
  internal static async Task Run()
  {
@@ -24,6 +27,7 @@ internal static class UpdateDownloadIntegrationTests
   server.Start();
   using var handler=new LoopbackHandler(((IPEndPoint)server.LocalEndpoint).Port);
   UpdateChecker.HandlerFactory=()=>handler;
+  UpdateSignature.TrustedKeysOverride=[Convert.ToBase64String(ReleaseKey.ExportSubjectPublicKeyInfo())];
   var jobs=Enumerable.Range(0,5).Select(_=>Serve(server,deadline.Token)).ToArray();
   try
   {
@@ -43,7 +47,7 @@ internal static class UpdateDownloadIntegrationTests
   {
    deadline.Cancel();server.Stop();
    try{await Task.WhenAll(jobs);}catch(OperationCanceledException){}
-   UpdateChecker.HandlerFactory=null;
+   UpdateChecker.HandlerFactory=null;UpdateSignature.TrustedKeysOverride=null;
   }
  }
 
@@ -96,8 +100,9 @@ internal static class UpdateDownloadIntegrationTests
     using var request=new StreamReader(stream,Encoding.ASCII,leaveOpen:true);
     string line=await request.ReadLineAsync(token)??"";
     while(await request.ReadLineAsync(token) is {Length:>0}){}
-    bool sums=line.Contains("SHA256SUMS.txt",StringComparison.Ordinal);
-    byte[] content=sums?Manifest:Payload;
+    bool signature=line.Contains(UpdateSignature.FileName,StringComparison.Ordinal);
+    bool sums=signature||line.Contains("SHA256SUMS.txt",StringComparison.Ordinal);
+    byte[] content=signature?Signature:sums?Manifest:Payload;
     await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {content.Length}\r\nConnection: close\r\n\r\n"),token);
     bool stop=!sums&&(line.Contains("/cancel/")||line.Contains("/timeout/"));
     int length=stop||!sums&&line.Contains("/drop/")?4:content.Length;

@@ -12,6 +12,24 @@ public static class LibrarySyncTests
     static void Set(MainWindow window, string name, object value) => typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, value);
     static object? Call(MainWindow window, string name, params object[] args) => typeof(MainWindow).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args);
     static async Task Wait(Func<bool> ready) { for (int i = 0; i < 1500; i++) { if (ready()) return; await Task.Delay(10); } throw new Exception("Library sync timeout"); }
+
+    // Faemyr may still be reading a file it has just imported. Windows then refuses
+    // to move its folder for a moment, as Explorer would, so retry briefly like a user.
+    static async Task Move(string from, string to)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(from, to);
+                return;
+            }
+            catch (IOException) when (attempt < 50)
+            {
+                await Task.Delay(100);
+            }
+        }
+    }
     public static async Task Run(string directory)
     {
         Directory.CreateDirectory(directory);
@@ -116,17 +134,17 @@ public static class LibrarySyncTests
             string staging = Path.Combine(directory, "staging");
             var incoming = Make(Path.Combine(staging, "Moved Album", "moved.wav"));
             string movedFolder = Path.Combine(root, "Moved Album"), movedPath = Path.Combine(movedFolder, "moved.wav");
-            Directory.Move(Path.GetDirectoryName(incoming.Path)!, movedFolder);
+            await Move(Path.GetDirectoryName(incoming.Path)!, movedFolder);
             await Wait(() => library.Any(t => t.Path.Equals(movedPath, StringComparison.OrdinalIgnoreCase)));
             Check(true, "An album folder moved into the library is imported automatically");
             string renamedFolder = Path.Combine(root, "Renamed Album"), renamedPath = Path.Combine(renamedFolder, "moved.wav");
-            Directory.Move(movedFolder, renamedFolder);
+            await Move(movedFolder, renamedFolder);
             await Wait(() => library.Any(t => t.Path.Equals(renamedPath, StringComparison.OrdinalIgnoreCase)) && !library.Any(t => t.Path.Equals(movedPath, StringComparison.OrdinalIgnoreCase)));
             Check(library.Count(t => t.Title == "moved") == 1, "Renaming an album folder relinks its tracks once");
             string deeper = Path.Combine(root, "Artist");
             Directory.CreateDirectory(deeper);
             string deeperFolder = Path.Combine(deeper, "Renamed Album"), deeperPath = Path.Combine(deeperFolder, "moved.wav");
-            Directory.Move(renamedFolder, deeperFolder);
+            await Move(renamedFolder, deeperFolder);
             await Wait(() => library.Any(t => t.Path.Equals(deeperPath, StringComparison.OrdinalIgnoreCase)) && !library.Any(t => t.Path.Equals(renamedPath, StringComparison.OrdinalIgnoreCase)));
             Check(library.Count(t => t.Title == "moved") == 1, "An album folder moved into another library folder stays in the library");
             Call(window, "StopFolderWatching");

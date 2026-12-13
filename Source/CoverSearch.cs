@@ -51,8 +51,7 @@ public sealed class CoverArtClient : IDisposable
             throw new IOException(L.T("MusicBrainz şu an yoğun; biraz sonra yeniden dene."));
         if (!response.IsSuccessStatusCode)
             throw new IOException(L.F("MusicBrainz yanıt vermedi ({0}).", (int)response.StatusCode));
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        using var doc = JsonDocument.Parse(await ReadLimited(response, 4 * 1024 * 1024, L.T("MusicBrainz yanıtı çok büyük."), ct));
         var list = new List<CoverCandidate>();
         if (!doc.RootElement.TryGetProperty("release-groups", out var groups) || groups.ValueKind != JsonValueKind.Array)
             return list;
@@ -72,6 +71,17 @@ public sealed class CoverArtClient : IDisposable
         }
         return list;
     }
+    // The callers show IOException messages, so size and time errors are reported
+    // as one. HttpClient.Timeout ends at the headers; the body gets its own limit.
+    async Task<byte[]> ReadLimited(HttpResponseMessage response, int maximum, string tooLarge, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(client.Timeout);
+        try
+        { return await HttpLimits.ReadBytesAsync(response.Content, maximum, tooLarge, deadline.Token); }
+        catch (InvalidDataException ex) { throw new IOException(ex.Message, ex); }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested) { throw new IOException(L.T("Sunucu yanıtı zamanında göndermedi."), ex); }
+    }
     public static string ImageUrl(string id, int size) => $"https://coverartarchive.org/release-group/{id}/front" + (size > 0 ? "-" + size : "");
     // Returns the image, or null when the release group has no front cover.
     public async Task<byte[]?> Image(string id, int size, CancellationToken ct)
@@ -81,9 +91,7 @@ public sealed class CoverArtClient : IDisposable
             return null;
         if (!response.IsSuccessStatusCode)
             throw new IOException(L.F("Cover Art Archive yanıt vermedi ({0}).", (int)response.StatusCode));
-        if (response.Content.Headers.ContentLength is > 32 * 1024 * 1024)
-            throw new IOException(L.T("Kapak görseli çok büyük."));
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+        var bytes = await ReadLimited(response, 32 * 1024 * 1024, L.T("Kapak görseli çok büyük."), ct);
         bool jpeg = bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8, png = bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
         return jpeg || png ? bytes : throw new IOException(L.T("Gelen dosya bir görsel değil."));
     }

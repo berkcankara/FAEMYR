@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.3 — Unreleased
+
+- Portable updates keep a persistent journal and verified program-file backups. Recovery can resume after a process stops during installation or rollback. Backups are retained through the new version's first verified startup.
+- Windows installer updates validate the registered installation directory, report setup failures or cancellation, and verify that the expected version starts in the selected directory.
+- Update downloads validate the exact GitHub repository, release tag, asset name and checksum manifest. Interrupted downloads are cleaned up, and independent download sessions use separate workspaces.
+- Updates use a versioned file manifest so obsolete shipped files can be removed without removing user-added files. Windows integration tests cover process failures and both installer and portable packages.
+- Releases are signed. Each release publishes `SHA256SUMS.txt.sig`, an ECDSA P-256 signature over its checksum list and its tag, made with Faemyr's release key. Faemyr installs an update only if that signature verifies against the public key built into the app. A release that publishes no signature is offered only as its download page. If a signature is published but is invalid, or belongs to another release, Faemyr reports that the update could not be downloaded and installs nothing. `Installer/build-installer.ps1` signs the checksum list with `Installer/UpdateSigning` and refuses to build release packages without the key. It publishes the application itself from the committed source in a new folder and never packages a prebuilt one. It keeps the signature only if the packaged `Faemyr.exe` accepts it with its own trusted keys. Test packages are never signed with the release key and carry a `-TEST` suffix.
+- Downloads are limited while they are read, not only by the size the server declares: album covers 32 MB, MusicBrainz search results 4 MB, the GitHub release list 8 MB and scrobbling responses 1 MB. The update check and cover downloads also time out if a body stops arriving after its headers.
+- Saved appearance profiles can be deleted: Settings → Appearance → My profiles → Delete selected profile asks once, then moves the profile file to the Recycle Bin, so it can be restored from there. The current look does not change. Saved and exported profiles no longer include the local data path, which contained the Windows user name.
+- Faemyr now runs on .NET 10 (LTS), bundled with the app; .NET 8 support ended on 10 November 2026. Microsoft.Data.Sqlite is updated to 10.0.16 and SQLitePCLRaw to 2.1.14.
+
 ## 1.0.2
 
 - Updates install from inside Faemyr. Clicking the "Update available" badge, or the update button in Settings → Maintenance, asks once, downloads the new release, checks it against the release's SHA256SUMS.txt, installs it and reopens Faemyr. While it downloads, the badge shows the progress. The library, favorites, ratings, playlists and settings are kept.

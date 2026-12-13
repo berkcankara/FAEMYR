@@ -4,12 +4,12 @@ Faemyr itself is proprietary software; see [LICENSE.md](LICENSE.md) (`LICENSE.tx
 
 | Component | Version | Licence | Licence text | Source |
 | --- | --- | --- | --- | --- |
-| .NET and Windows Desktop runtime | 8.0.34, x64 | MIT, plus third-party notices | `dotnet-LICENSE.txt`, `dotnet-WindowsDesktop-LICENSE.txt`, `dotnet-THIRD-PARTY-NOTICES.txt` | https://github.com/dotnet/runtime , https://github.com/dotnet/wpf |
+| .NET and Windows Desktop runtime | 10.0.16, x64 | MIT, plus third-party notices | `dotnet-LICENSE.txt`, `dotnet-WindowsDesktop-LICENSE.txt`, `dotnet-THIRD-PARTY-NOTICES.txt` | https://github.com/dotnet/runtime , https://github.com/dotnet/wpf |
 | NAudio | 2.2.1 | MIT | `NAudio-LICENSE.txt` | https://github.com/naudio/NAudio/tree/v2.2.1 |
 | TagLibSharp | 2.3.0 | LGPL-2.1 | `TagLibSharp-LGPL-2.1.txt` | `sources/taglib-sharp-2.3.0.0-source.tar.gz`; https://github.com/mono/taglib-sharp/tree/TaglibSharp-2.3.0.0 |
-| Microsoft.Data.Sqlite | 8.0.11 | MIT | `Microsoft.Data.Sqlite-LICENSE.txt` | https://github.com/dotnet/efcore/tree/v8.0.11 |
-| SQLitePCLRaw | 2.1.6 | Apache-2.0 | `SQLitePCLRaw-LICENSE.txt`, `SQLitePCLRaw-NOTICE.txt` | https://github.com/ericsink/SQLitePCL.raw/tree/v2.1.6 |
-| SQLite (`e_sqlite3.dll`) | from SQLitePCLRaw 2.1.6 | Public domain | `SQLitePCLRaw-NOTICE.txt` | https://sqlite.org |
+| Microsoft.Data.Sqlite | 10.0.16 | MIT | `Microsoft.Data.Sqlite-LICENSE.txt` | https://github.com/dotnet/dotnet/tree/70751fcf866e05a69b085a8d9e233b5da81aef80/src/efcore |
+| SQLitePCLRaw | 2.1.14 | Apache-2.0 | `SQLitePCLRaw-LICENSE.txt`, `SQLitePCLRaw-NOTICE.txt` | https://github.com/ericsink/SQLitePCL.raw/tree/v2.1.14 |
+| SQLite (`e_sqlite3.dll`) | from SQLitePCLRaw 2.1.14 | Public domain | `SQLitePCLRaw-NOTICE.txt` | https://sqlite.org |
 | WavPack command-line tools | 5.9.0, official Win64 | BSD-3-Clause | `WavPack-LICENSE.txt` | https://github.com/dbry/WavPack/releases/tag/5.9.0 |
 | FFmpeg (`ffmpeg.exe`, `ffprobe.exe`) | 9.0.3, built for Faemyr | LGPL-2.1-or-later | `FFmpeg-LICENSE.md`, `FFmpeg-LGPL-2.1.txt` | `sources/ffmpeg-9.0.3.tar.xz`; https://ffmpeg.org/releases/ |
 | zlib, linked into FFmpeg | MSYS2 UCRT64 package | zlib | `zlib-LICENSE.txt` | https://zlib.net |

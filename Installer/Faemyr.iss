@@ -33,7 +33,12 @@ WizardStyle=modern
 SetupIconFile=..\Source\Assets\Faemyr.ico
 UninstallDisplayIcon={app}\Faemyr-brand-v2.ico
 OutputDir={#ReleaseDir}
+#ifdef TestBuild
+; Not a release asset: no updater looks for this name.
+OutputBaseFilename=Faemyr-{#AppVersion}-Windows-x64-Setup-TEST
+#else
 OutputBaseFilename=Faemyr-{#AppVersion}-Windows-x64-Setup
+#endif
 Compression=lzma2/fast
 SolidCompression=yes
 CloseApplications=yes
@@ -43,6 +48,8 @@ UsePreviousTasks=yes
 SetupLogging=yes
 #ifdef TestBuild
 CreateUninstallRegKey=no
+#else
+SetupMutex=Faemyr.Setup
 #endif
 #ifdef Sign
 SignTool=faemyrsign
@@ -62,6 +69,8 @@ turkish.Shortcuts=Kısayollar:
 turkish.StartMenuShortcut=Başlat menüsü kısayolu oluştur
 turkish.DesktopShortcut=Masaüstü kısayolu oluştur
 turkish.Launch=Faemyr'i aç
+english.UpdateDirectoryMismatch=The update must use the registered Faemyr installation directory.
+turkish.UpdateDirectoryMismatch=Güncelleme, Faemyr'in kayıtlı kurulum klasörünü kullanmalıdır.
 
 [Tasks]
 Name: "startmenu"; Description: "{cm:StartMenuShortcut}"; GroupDescription: "{cm:Shortcuts}"
@@ -81,8 +90,10 @@ Type: files; Name: "{app}\Lyra.pdb"; Check: IsLegacyInstall
 Type: files; Name: "{app}\licenses\FFmpeg-LICENSE.txt"
 
 [Icons]
+#ifndef TestBuild
 Name: "{userprograms}\Faemyr\Faemyr"; Filename: "{app}\Faemyr.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Faemyr-brand-v2.ico"; Tasks: startmenu
 Name: "{userdesktop}\Faemyr"; Filename: "{app}\Faemyr.exe"; WorkingDir: "{app}"; IconFilename: "{app}\Faemyr-brand-v2.ico"; Tasks: desktopicon
+#endif
 
 [Run]
 Filename: "{app}\Faemyr.exe"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
@@ -100,6 +111,51 @@ begin
 end;
 
 function RelaunchAfterUpdate: Boolean;
+var
+  I: Integer;
 begin
-  Result := WizardSilent and (Pos('/RELAUNCH', Uppercase(GetCmdTail)) > 0);
+  Result := False;
+  if not WizardSilent then Exit;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/RELAUNCH') = 0 then Result := True;
 end;
+
+function SupervisedUpdate: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/FAEMYRUPDATE=1') = 0 then Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  TargetDir: String;
+#ifndef TestBuild
+  RegisteredDir: String;
+#endif
+begin
+  Result := '';
+  if not (SupervisedUpdate or RelaunchAfterUpdate) then Exit;
+  TargetDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
+  if not FileExists(TargetDir + '\Faemyr.exe') or
+     not FileExists(TargetDir + '\Faemyr.dll') or
+     not FileExists(TargetDir + '\unins000.exe') then begin
+    Result := CustomMessage('UpdateDirectoryMismatch');
+    Exit;
+  end;
+#ifndef TestBuild
+  if (not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{143BE633-E847-4713-BCF1-23517D58B46E}_is1',
+      'InstallLocation', RegisteredDir)) or
+      (CompareText(RemoveBackslashUnlessRoot(RegisteredDir), TargetDir) <> 0) then
+    Result := CustomMessage('UpdateDirectoryMismatch');
+#endif
+end;
+
+#ifdef TestBuild
+function InitializeSetup: Boolean;
+begin
+  Result := GetEnv('FAEMYR_UPDATE_TEST_CANCEL_SETUP') <> '1';
+end;
+#endif

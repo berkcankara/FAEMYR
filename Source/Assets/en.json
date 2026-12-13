@@ -1275,5 +1275,10 @@
   "Faemyr {0} sürümüne güncelle": "Update to Faemyr {0}",
   "Güncelleme tamamlanamadı; Faemyr'in önceki sürümü olduğu gibi duruyor. Ayrıntılar hata günlüğünde.": "The update could not be completed; the previous version of Faemyr is unchanged. Details are in the error log.",
   "MusicBrainz yanıtı çok büyük.": "The MusicBrainz response is too large.",
-  "Sunucu yanıtı zamanında göndermedi.": "The server did not send its response in time."
+  "Sunucu yanıtı zamanında göndermedi.": "The server did not send its response in time.",
+  "Seçili profili sil": "Delete selected profile",
+  "“{0}” profili silinsin mi?": "Delete the profile “{0}”?",
+  "Profil dosyası Geri Dönüşüm Kutusu'na taşınır; şu anki görünümün değişmez.": "The profile file is moved to the Recycle Bin; your current look does not change.",
+  "Görünüm profili Geri Dönüşüm Kutusu'na taşındı.": "The appearance profile was moved to the Recycle Bin.",
+  "Profil dosyası silinemedi.": "The profile file could not be deleted."
 }

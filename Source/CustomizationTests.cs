@@ -12,6 +12,13 @@ public static class CustomizationTests
 {
     static T Field<T>(MainWindow window, string name) => (T)typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
     static void Set(MainWindow window, string name, object value) => typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, value);
+    static IEnumerable<T> FindVisual<T>(DependencyObject root) where T : DependencyObject
+    {
+        var stack = new Stack<DependencyObject>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        { var node = stack.Pop(); if (node is T match) yield return match; for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) stack.Push(VisualTreeHelper.GetChild(node, i)); }
+    }
     static object? Call(MainWindow window, string name, params object[] args) => typeof(MainWindow).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args);
     static IEnumerable<DependencyObject> Nodes(DependencyObject node) { yield return node; foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>()) foreach (var descendant in Nodes(child)) yield return descendant; }
     static async Task Wait(Func<bool> condition) { for (int i = 0; i < 600; i++) { if (condition()) return; await Task.Delay(10); } throw new Exception("Customization UI timeout"); }
@@ -132,6 +139,39 @@ public static class CustomizationTests
             custom.Save(custom.StoredPath);
             var imported = AppearanceProfile.Read(custom.StoredPath);
             Check(imported.Name == custom.Name && imported.Interface.AlbumColumns == 3 && imported.Appearance.Colors["Canvas"] == "#123456" && Path.GetDirectoryName(custom.StoredPath) == AppearanceProfile.DirectoryPath, "Named profile round-trip uses a safe local filename");
+            string savedProfile = File.ReadAllText(custom.StoredPath);
+            Check(!savedProfile.Contains("StoredPath") && !savedProfile.Contains(Paths.Data.Replace("\\", "\\\\"), StringComparison.OrdinalIgnoreCase) && (Environment.UserName.Length < 4 || !savedProfile.Contains(Environment.UserName, StringComparison.OrdinalIgnoreCase)), "A saved or exported profile holds no local path or user name");
+            // Deleting a profile: asks once, moves the file to the Recycle Bin (here a test folder), never touches the current look.
+            string bin = Path.Combine(Paths.Data, "test-recycle-bin");
+            Directory.CreateDirectory(bin);
+            var recycled = new List<string>();
+            var realRecycle = AppearanceProfile.Recycle;
+            AppearanceProfile.Recycle = path => { string to = Path.Combine(bin, Path.GetFileName(path)); File.Move(path, to, true); recycled.Add(to); return true; };
+            var asked = new List<string>();
+            bool answer = false;
+            MainWindow.ConfirmProfileDelete = (_, q) => { asked.Add(q); return answer; };
+            try
+            {
+                var handCopied = new AppearanceProfile { Name = "Elle kopyalanan" };
+                handCopied.Save(Path.Combine(AppearanceProfile.DirectoryPath, "copied-by-hand.json"));
+                Check(handCopied.StoredFile() == Path.Combine(AppearanceProfile.DirectoryPath, "copied-by-hand.json") && new AppearanceProfile { Name = "Yok böyle bir profil" }.StoredFile() == null && !new AppearanceProfile { Name = "Yok böyle bir profil" }.Delete(), "A profile's file is found by name even when copied in by hand; a missing one deletes nothing");
+                string accentBefore = Themes.Appearance.Accent ?? "";
+                var section = (FrameworkElement)Call(window, "BuildProfileSettings", window)!;
+                var host = new Window { Content = section, Width = 900, Height = 700, ShowInTaskbar = false, Opacity = 0 };
+                host.Show();
+                host.UpdateLayout();
+                var profileList = FindVisual<ListBox>(section).First(l => AutomationProperties.GetName(l) == L.T("Kayıtlı görünüm profilleri"));
+                var deleteButton = FindVisual<Button>(section).FirstOrDefault(b => b.Content as string == L.T("Seçili profili sil"));
+                profileList.SelectedItem = profileList.Items.Cast<AppearanceProfile>().First(p => p.Name == custom.Name);
+                deleteButton?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(deleteButton != null && asked.Count == 1 && asked[0].Contains(custom.Name) && File.Exists(custom.StoredPath) && recycled.Count == 0, $"Delete asks once with the profile's name; saying no keeps the file (asked {asked.Count})");
+                answer = true;
+                profileList.SelectedItem = profileList.Items.Cast<AppearanceProfile>().First(p => p.Name == custom.Name);
+                deleteButton?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(!File.Exists(custom.StoredPath) && recycled.Count == 1 && File.Exists(recycled[0]) && profileList.Items.Cast<AppearanceProfile>().All(p => p.Name != custom.Name) && profileList.Items.Cast<AppearanceProfile>().Any(p => p.Name == "Elle kopyalanan") && (Themes.Appearance.Accent ?? "") == accentBefore, $"Saying yes moves only that profile's file to the Recycle Bin, refreshes the list and keeps the current look ({recycled.Count} recycled)");
+                host.Close();
+            }
+            finally { AppearanceProfile.Recycle = realRecycle; MainWindow.ConfirmProfileDelete = null; }
             Call(window, "PreviewAppearanceProfile", imported);
             Set(window, "view", "artists");
             Call(window, "RefreshView");

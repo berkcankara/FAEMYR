@@ -16,7 +16,26 @@ public sealed class AppearanceProfile
     public static AppearanceProfile Read(string path) { if (new FileInfo(path).Length > 131072) throw new InvalidDataException("Görünüm profili 128 KB sınırını aşıyor."); var profile = JsonSerializer.Deserialize<AppearanceProfile>(File.ReadAllText(path)) ?? throw new InvalidDataException("Görünüm profili boş."); profile.Validate(); return profile; }
     public void Save(string path) { Validate(); PlayerJson.Write(path, this); }
     public static string DirectoryPath => System.IO.Path.Combine(Paths.Data, "appearance-profiles");
+    // Never written to the file: an exported profile must not carry the local data path (and with it the Windows user name).
+    [System.Text.Json.Serialization.JsonIgnore]
     public string StoredPath => System.IO.Path.Combine(DirectoryPath, Paths.Hash(Name) + ".json");
+    // The stored file that holds this profile: normally StoredPath, otherwise any
+    // file in the folder whose profile has the same name (copied in by hand).
+    public string? StoredFile()
+    {
+        if (File.Exists(StoredPath))
+            return StoredPath;
+        if (!Directory.Exists(DirectoryPath))
+            return null;
+        foreach (string file in Directory.EnumerateFiles(DirectoryPath, "*.json").Take(200))
+            try
+            { if (Read(file).Name == Name) return file; }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException) { }
+        return null;
+    }
+    // Tests replace the Recycle Bin with their own folder.
+    internal static Func<string, bool> Recycle { get; set; } = RecycleBin.Send;
+    public bool Delete() { string? file = StoredFile(); return file != null && Recycle(file); }
     public static List<AppearanceProfile> Stored()
     {
         var profiles = new List<AppearanceProfile>();
@@ -41,8 +60,26 @@ public sealed class AppearanceProfile
         }
     };
 }
+// Moves a file to the Recycle Bin, so a deletion can be undone from there.
+public static class RecycleBin
+{
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    struct FileOperation { public IntPtr Window; public uint Function; public string From; public string? To; public ushort Flags; public int Aborted; public IntPtr Mappings; public string? Title; }
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int SHFileOperation(ref FileOperation operation);
+    const uint Delete = 3; const ushort Silent = 0x4, NoConfirmation = 0x10, AllowUndo = 0x40, NoErrorUi = 0x400;
+    public static bool Send(string path)
+    {
+        if (!File.Exists(path))
+            return false;
+        var operation = new FileOperation { Function = Delete, From = Path.GetFullPath(path) + "\0\0", Flags = (ushort)(AllowUndo | NoConfirmation | Silent | NoErrorUi) };
+        return SHFileOperation(ref operation) == 0 && operation.Aborted == 0 && !File.Exists(path);
+    }
+}
 public partial class MainWindow
 {
+    // Tests answer the delete question.
+    internal static Func<Window, string, bool>? ConfirmProfileDelete { get; set; }
     AppearanceProfile CaptureAppearanceProfile(string name)
     {
         var p = InterfaceSettings.Current.Copy();
@@ -92,7 +129,8 @@ public partial class MainWindow
         var load = new Button { Content = L.T("Seçili profili yükle") };
         var export = new Button { Content = L.T("Dışa aktar…") };
         var import = new Button { Content = L.T("İçe aktar…") };
-        content.Children.Add(SettingsKit.Buttons(save, load, export, import));
+        var remove = new Button { Content = L.T("Seçili profili sil") };
+        content.Children.Add(SettingsKit.Buttons(save, load, remove, export, import));
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
         status.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
         content.Children.Add(status);
@@ -101,6 +139,17 @@ public partial class MainWindow
         { try { action(); } catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException) { status.Text = e.Message; } }
         save.Click += (_, _) => Action(() => { if (string.IsNullOrWhiteSpace(name.Text)) { status.Text = L.T("Profiline bir ad ver."); return; } var profile = CaptureAppearanceProfile(name.Text.Trim()); profile.Save(profile.StoredPath); Reload(); list.SelectedItem = list.Items.Cast<AppearanceProfile>().FirstOrDefault(p => p.Name == profile.Name); status.Text = L.T("Görünüm profili kaydedildi."); });
         load.Click += (_, _) => Action(() => { if (list.SelectedItem is not AppearanceProfile profile) { status.Text = L.T("Önce bir profil seç."); return; } PreviewAppearanceProfile(profile); name.Text = profile.Name; status.Text = L.T("Profil önizleniyor. Ana Kaydet düğmesiyle uygula veya Vazgeç ile geri dön."); });
+        remove.Click += (_, _) => Action(() =>
+        {
+            if (list.SelectedItem is not AppearanceProfile profile)
+            { status.Text = L.T("Önce bir profil seç."); return; }
+            string question = L.F("“{0}” profili silinsin mi?", profile.Name) + "\n\n" + L.T("Profil dosyası Geri Dönüşüm Kutusu'na taşınır; şu anki görünümün değişmez.");
+            if (!(ConfirmProfileDelete?.Invoke(owner, question) ?? MessageBox.Show(owner, question, "Faemyr", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes))
+                return;
+            bool deleted = profile.Delete();
+            Reload();
+            status.Text = deleted ? L.T("Görünüm profili Geri Dönüşüm Kutusu'na taşındı.") : L.T("Profil dosyası silinemedi.");
+        });
         export.Click += (_, _) => Action(() => { var picker = new SaveFileDialog { Title = L.T("Görünüm profilini dışa aktar"), Filter = L.T("Faemyr görünüm profili|*.faemyr-theme.json"), FileName = "Görünümüm.faemyr-theme.json", DefaultExt = ".faemyr-theme.json", AddExtension = true }; if (picker.ShowDialog(owner) != true) return; CaptureAppearanceProfile(name.Text).Save(picker.FileName); status.Text = L.T("Görünüm profili dışa aktarıldı."); });
         import.Click += (_, _) => Action(() => { var picker = new OpenFileDialog { Title = L.T("Görünüm profili seç"), Filter = L.T("Faemyr görünüm profili|*.json") }; if (picker.ShowDialog(owner) != true) return; var profile = AppearanceProfile.Read(picker.FileName); PreviewAppearanceProfile(profile); name.Text = profile.Name; status.Text = L.T("Profil önizleniyor. İstersen Profili kaydet ile kişisel listene ekle."); });
         return root;
